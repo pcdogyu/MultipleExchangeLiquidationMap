@@ -4578,9 +4578,9 @@ if(mapViewMin==null||mapViewMax==null||!(mapViewMax>mapViewMin)){mapViewMin=base
 [mapViewMin,mapViewMax]=clampMapView(mapViewMin,mapViewMax,baseMin,baseMax);
 const minP=mapViewMin,maxP=mapViewMax,span=Math.max(1e-6,maxP-minP);const groups=sideGroupsForClose(allGroups,close).filter(g=>g.price>=minP&&g.price<=maxP);
 if(!groups.length){mapHoverMeta={pw:pw,padL:padL,padR:padR,baseMin:baseMin,baseMax:baseMax};x.fillStyle='#64748b';x.font='14px sans-serif';x.fillText('当前缩放范围内暂无点位',20,24);return;}
-const maxV=Math.max(1,...groups.map(g=>Number(g.total||0)));const sx=v=>padL+((v-minP)/span)*pw,sy=v=>by-(v/maxV)*ph*0.86;
+const maxV=Math.max(1,...groups.map(g=>Number(g.total||0))),leftGridStep=3000000,leftAxisMax=Math.max(leftGridStep,Math.ceil(maxV/leftGridStep)*leftGridStep);const sx=v=>padL+((v-minP)/span)*pw,sy=v=>by-(v/leftAxisMax)*ph;
 x.strokeStyle='#e5e7eb';x.font='12px sans-serif';
-for(let i=0;i<=4;i++){const y=padT+ph*(i/4);const val=maxV*(1-i/4);x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();x.fillStyle='#64748b';x.fillText(fmtAmt(val),6,y+4);}
+for(let val=0;val<=leftAxisMax;val+=leftGridStep){const y=sy(val);x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();x.fillStyle='#64748b';x.fillText(fmtAmt(val),6,y+4);}
 const priceCount=new Set(groups.map(g=>String(Number(g.price||0).toFixed(4)))).size||groups.length;const barW=Math.max(2,Math.min(10,pw/Math.max(80,priceCount*1.35)));
 for(const g of groups){const px=sx(g.price);let acc=0;for(const ex of stackOrder){const val=Number((g.parts||{})[ex]||0);if(!(val>0))continue;const y0=sy(acc),y1=sy(acc+val),h=Math.max(1,y0-y1),st=exStyle[ex]||exStyle.other;x.fillStyle=st.fill;x.strokeStyle=st.stroke;x.fillRect(px-barW/2,y1,barW,h);x.strokeRect(px-barW/2,y1,barW,h);acc+=val;}const cum=cumulativeAmountFromClose(allGroups,g,close);const topY=sy(g.total);mapBarHoverMeta.push({x:px-barW/2-3,y:topY,w:barW+6,h:Math.max(8,by-topY),price:g.price,total:g.total,cumulative:cum,pct:close>0?((g.price-close)/close*100):0,side:g.side});}
 const cumLong=buildCumulativeSeries(groups,'long',minP,maxP),cumShort=buildCumulativeSeries(groups,'short',minP,maxP);const maxCum=Math.max(0,...(cumLong.length?cumLong.map(it=>it.total):[0]),...(cumShort.length?cumShort.map(it=>it.total):[0]));
