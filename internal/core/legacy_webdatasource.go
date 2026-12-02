@@ -122,6 +122,7 @@ type WebDataSourceStepLog struct {
 type WebDataSourcePoint struct {
 	Exchange string  `json:"exchange"`
 	Side     string  `json:"side"`
+	Leverage string  `json:"leverage"`
 	Price    float64 `json:"price"`
 	LiqValue float64 `json:"liq_value"`
 }
@@ -392,14 +393,14 @@ func (m *WebDataSourceManager) insertPoints(snapshotID int64, windowDays int, po
 			return err
 		}
 		defer tx.Rollback()
-		stmt, err := tx.Prepare(`INSERT INTO webdatasource_points(snapshot_id, symbol, window_days, side, exchange, price, liq_value, captured_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`)
+		stmt, err := tx.Prepare(`INSERT INTO webdatasource_points(snapshot_id, symbol, window_days, side, exchange, leverage, price, liq_value, captured_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
 		defer stmt.Close()
 		now := time.Now().UnixMilli()
 		for _, pt := range points {
-			if _, err := stmt.Exec(snapshotID, "ETH", windowDays, pt.Side, pt.Exchange, pt.Price, pt.LiqValue, now); err != nil {
+			if _, err := stmt.Exec(snapshotID, "ETH", windowDays, pt.Side, pt.Exchange, pt.Leverage, pt.Price, pt.LiqValue, now); err != nil {
 				return err
 			}
 		}
@@ -1187,6 +1188,10 @@ func webDataSourceExtractChartPayloadJS(findTargetPanelJS string) string {
 			}
 			return String(name || 'UNKNOWN').trim() || 'UNKNOWN';
 		};
+		const inferLeverage = name => {
+			const match = String(name || '').match(/(?:^|[^0-9])(10|25|50|100)\s*x/i);
+			return match ? match[1] + 'x' : '';
+		};
 		const input = panel.querySelector('input.MuiAutocomplete-input[role="combobox"]');
 		const selectedExchange = input ? inferExchange(input.value) : '';
 		const numericIndexes = row => {
@@ -1279,6 +1284,7 @@ func webDataSourceExtractChartPayloadJS(findTargetPanelJS string) string {
 			if (!Array.isArray(seriesData) || !seriesData.length) continue;
 			const name = String(series.name || '').trim();
 			const lower = name.toLowerCase();
+			const leverage = inferLeverage(name);
 			const aggregate = lower.includes('cumulative') || lower.includes('total') || name.includes('累计') || name.includes('总');
 			let explicitSide = '';
 			if (lower.includes('long') || name.includes('多')) explicitSide = 'long';
@@ -1299,7 +1305,8 @@ func webDataSourceExtractChartPayloadJS(findTargetPanelJS string) string {
 				const point = {
 					price,
 					value: Math.abs(rawValue),
-					exchange
+					exchange,
+					leverage
 				};
 				if (!aggregate || option.series.length <= 2) {
 					payload[side].push(point);
@@ -1309,6 +1316,7 @@ func webDataSourceExtractChartPayloadJS(findTargetPanelJS string) string {
 			payload.seriesMeta.push({
 				name,
 				exchange,
+				leverage,
 				side: explicitSide || 'signed',
 				aggregate,
 				type: String(series.type || ''),
@@ -3740,6 +3748,13 @@ func (m *WebDataSourceManager) captureWindowV2(session *webDataSourceSession, pr
 	}); err != nil {
 		return nil, capturedPayloadMeta{}, err
 	}
+	progress.setAction(fmt.Sprintf("Wait for %s chart to render", label))
+	m.appendStepLog("Wait for selected chart to render", "info", "wait 1s")
+	if err := sleepWithContext(session.taskCtx, time.Second); err != nil {
+		m.appendStepLog("Wait for selected chart to render", "failed", err.Error())
+		return nil, capturedPayloadMeta{}, err
+	}
+	m.appendStepLog("Wait for selected chart to render", "success", "render wait complete")
 
 	var payload map[string]any
 	meta := capturedPayloadMeta{}
@@ -4167,22 +4182,54 @@ func parsePointArray(node any, exchange, side string) []WebDataSourcePoint {
 			}
 			price := toFloatFromAny(vv[0])
 			value := toFloatFromAny(vv[1])
+			leverage := ""
+			if len(vv) > 2 {
+				leverage = normalizeWebDataSourceLeverage(vv[2])
+			}
 			if price > 0 && value > 0 {
-				out = append(out, WebDataSourcePoint{Exchange: strings.ToUpper(exchange), Side: side, Price: price, LiqValue: value})
+				out = append(out, WebDataSourcePoint{Exchange: strings.ToUpper(exchange), Side: side, Leverage: leverage, Price: price, LiqValue: value})
 			}
 		case map[string]any:
 			price := firstPositive(vv, "price", "p", "x")
 			value := firstPositive(vv, "value", "liqValue", "amount", "y", "notional")
+			leverage := normalizeWebDataSourceLeverage(vv["leverage"])
+			if leverage == "" {
+				leverage = normalizeWebDataSourceLeverage(vv["lev"])
+			}
+			if leverage == "" {
+				leverage = normalizeWebDataSourceLeverage(vv["multiple"])
+			}
 			ex := exchange
 			if s := strings.TrimSpace(fmt.Sprint(vv["exchange"])); s != "" && s != "<nil>" {
 				ex = s
 			}
 			if price > 0 && value > 0 {
-				out = append(out, WebDataSourcePoint{Exchange: strings.ToUpper(ex), Side: side, Price: price, LiqValue: value})
+				out = append(out, WebDataSourcePoint{Exchange: strings.ToUpper(ex), Side: side, Leverage: leverage, Price: price, LiqValue: value})
 			}
 		}
 	}
 	return out
+}
+
+func normalizeWebDataSourceLeverage(value any) string {
+	if value == nil {
+		return ""
+	}
+	n := toFloatFromAny(value)
+	if n == 0 {
+		raw := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
+		raw = strings.NewReplacer("leverage", "", "杠杆", "", "倍", "", "x", "", ",", "").Replace(raw)
+		fields := strings.Fields(raw)
+		if len(fields) > 0 {
+			n, _ = strconv.ParseFloat(fields[0], 64)
+		}
+	}
+	for _, tier := range []int{10, 25, 50, 100} {
+		if math.Abs(n-float64(tier)) < 0.01 {
+			return strconv.Itoa(tier) + "x"
+		}
+	}
+	return ""
 }
 
 func parseLiqMapV2Payload(payload map[string]any) []WebDataSourcePoint {
@@ -4261,9 +4308,14 @@ func parseLiqMapV2Payload(payload map[string]any) []WebDataSourcePoint {
 					continue
 				}
 
+				leverage := ""
+				if len(row) > 2 {
+					leverage = normalizeWebDataSourceLeverage(row[2])
+				}
 				points = append(points, WebDataSourcePoint{
 					Exchange: strings.ToUpper(exchange),
 					Side:     side,
+					Leverage: leverage,
 					Price:    price,
 					LiqValue: value,
 				})
@@ -4284,7 +4336,8 @@ func extractFallbackPoints(payload map[string]any) []WebDataSourcePoint {
 			side := strings.ToLower(strings.TrimSpace(fmt.Sprint(v["side"])))
 			ex := strings.ToUpper(strings.TrimSpace(fmt.Sprint(v["exchange"])))
 			if price > 0 && value > 0 && (side == "long" || side == "short") {
-				out = append(out, WebDataSourcePoint{Exchange: ex, Side: side, Price: price, LiqValue: value})
+				leverage := normalizeWebDataSourceLeverage(v["leverage"])
+				out = append(out, WebDataSourcePoint{Exchange: ex, Side: side, Leverage: leverage, Price: price, LiqValue: value})
 			}
 			for _, child := range v {
 				walk(child)
@@ -4303,7 +4356,7 @@ func dedupePoints(points []WebDataSourcePoint) []WebDataSourcePoint {
 	out := make([]WebDataSourcePoint, 0, len(points))
 	seen := map[string]int{}
 	for _, pt := range points {
-		key := strings.ToUpper(pt.Exchange) + "|" + pt.Side + "|" + strconv.FormatFloat(math.Round(pt.Price*100)/100, 'f', 2, 64)
+		key := strings.ToUpper(pt.Exchange) + "|" + pt.Side + "|" + pt.Leverage + "|" + strconv.FormatFloat(math.Round(pt.Price*100)/100, 'f', 2, 64)
 		if idx, ok := seen[key]; ok {
 			out[idx].LiqValue += pt.LiqValue
 			continue
@@ -4435,6 +4488,7 @@ const webDataSourceHTML = `<!doctype html>
 function setTheme(t){const theme=(t==='dark')?'dark':'light';document.documentElement.setAttribute('data-theme',theme);try{localStorage.setItem('theme',theme);}catch(_){}const bd=document.getElementById('themeDark'),bl=document.getElementById('themeLight');if(bd)bd.classList.toggle('active',theme==='dark');if(bl)bl.classList.toggle('active',theme==='light');requestAnimationFrame(()=>{if(typeof draw==='function')draw();});}
 function initTheme(){let t='light';try{t=localStorage.getItem('theme')||'light';}catch(_){}setTheme(t);}
 function fmtAmt(n){n=Number(n||0);if(!isFinite(n))return '-';if(n>=1e9)return (n/1e9).toFixed(2)+'B';if(n>=1e6)return (n/1e6).toFixed(2)+'M';if(n>=1e3)return (n/1e3).toFixed(2)+'K';return n.toFixed(2);}
+function fmtAxisAmt(n){n=Number(n||0);if(!isFinite(n))return '-';if(n>=1e9)return Math.round(n/1e9)+'B';if(n>=1e6)return Math.round(n/1e6)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(Math.round(n));}
 function fmtYi(n){n=Number(n||0);if(!isFinite(n))return '-';return (n/1e8).toFixed(2)+'亿';}
 function fmtPrice(n){n=Number(n||0);if(!isFinite(n))return '-';return n.toLocaleString('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1});}
 function fmtTime(ts){if(!ts)return '-';return new Date(ts).toLocaleString('zh-CN',{hour12:false});}
@@ -4486,15 +4540,15 @@ let renderedTop3ControlsKey='';
 function adjustLabelScale(delta){const next=normalizeLabelScale(labelScale+Number(delta||0));if(Math.abs(next-labelScale)<0.001){renderLabelSizeControls();return;}labelScale=next;persistLabelScale();renderLabelSizeControls();draw();}
 function resetLabelScale(){if(Math.abs(labelScale-1)<0.001){renderLabelSizeControls();return;}labelScale=1;persistLabelScale();renderLabelSizeControls();draw();}
 function toggleTop3LabelVisibility(side){side=String(side||'').toLowerCase();if(side!=='long'&&side!=='short')return;const key=currentWindowKey();const visibility=top3Visibility(key);visibility[side]=!visibility[side];top3LabelVisibility[normalizeWindowKey(key)]={long:!!visibility.long,short:!!visibility.short};persistTop3LabelVisibility();renderTop3Controls(key);draw();}
-function exKey(v){v=String(v||'').toLowerCase();if(v.includes('binance'))return 'binance';if(v.includes('okx'))return 'okx';if(v.includes('bybit'))return 'bybit';return 'other';}
-const exStyle={binance:{fill:'rgba(255,131,0,0.58)',stroke:'rgba(255,131,0,0.96)',bg:'rgba(255,243,227,0.94)',text:'rgba(166,85,0,0.98)'},okx:{fill:'rgba(255,196,0,0.62)',stroke:'rgba(255,196,0,0.96)',bg:'rgba(255,248,214,0.94)',text:'rgba(153,118,0,0.98)'},bybit:{fill:'rgba(139,214,217,0.62)',stroke:'rgba(139,214,217,0.96)',bg:'rgba(234,249,249,0.94)',text:'rgba(48,119,123,0.98)'},other:{fill:'rgba(148,163,184,0.48)',stroke:'rgba(100,116,139,0.88)',bg:'rgba(241,245,249,0.94)',text:'rgba(71,85,105,0.98)'}};
-const stackOrder=['binance','okx','bybit','other'];
+const leverageOrder=['10x','25x','50x','100x','unknown'];
+const leverageStyle={'10x':{fill:'rgba(124,193,231,0.72)',stroke:'rgba(105,180,220,0.98)',swatch:'#7cc1e7'},'25x':{fill:'rgba(82,127,255,0.78)',stroke:'rgba(69,109,239,0.98)',swatch:'#527fff'},'50x':{fill:'rgba(255,193,0,0.78)',stroke:'rgba(240,177,0,0.98)',swatch:'#ffc100'},'100x':{fill:'rgba(255,131,24,0.72)',stroke:'rgba(255,127,18,0.98)',swatch:'#ff8318'},unknown:{fill:'rgba(148,163,184,0.58)',stroke:'rgba(100,116,139,0.90)',swatch:'#94a3b8'}};
+function leverageKey(v){const s=String(v||'').toLowerCase().replace(/\s+/g,'');const m=s.match(/(?:^|[^0-9])(100|50|25|10)(?:x|倍)?(?:$|[^0-9])/);return m?m[1]+'x':'unknown';}
+function ensureLeverageLegend(points){const chartWrap=document.querySelector('.chart-wrap');if(!chartWrap||!chartWrap.parentElement)return;let host=document.getElementById('leverageLegend');if(!host){host=document.createElement('div');host.id='leverageLegend';host.style.cssText='display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;padding:0 4px 4px;min-height:20px;font-size:12px;color:var(--muted,#64748b);flex:none';chartWrap.parentElement.insertBefore(host,chartWrap);}const hasUnknown=(points||[]).some(pt=>leverageKey(pt.leverage)==='unknown');const items=leverageOrder.filter(key=>key!=='unknown'||hasUnknown);host.innerHTML=items.map(key=>'<span style="display:inline-flex;align-items:center;gap:5px"><i style="display:inline-block;width:9px;height:9px;background:'+leverageStyle[key].swatch+';border-radius:2px"></i>'+key+'</span>').join('');}
 function buildStackGroups(points){
 const groups=new Map();
-for(const pt of points||[]){const price=Number(pt.price||0),val=Number(pt.liq_value||0);if(!(price>0&&val>0))continue;const side=String(pt.side||'').toLowerCase()==='short'?'short':'long';const key=side+'|'+price.toFixed(4);let g=groups.get(key);if(!g){g={side,price,total:0,parts:{binance:0,okx:0,bybit:0,other:0}};groups.set(key,g);}const ex=exKey(pt.exchange);g.parts[ex]=(g.parts[ex]||0)+val;g.total+=val;}
+for(const pt of points||[]){const price=Number(pt.price||0),val=Number(pt.liq_value||0);if(!(price>0&&val>0))continue;const side=String(pt.side||'').toLowerCase()==='short'?'short':'long';const key=side+'|'+price.toFixed(4);let g=groups.get(key);if(!g){g={side,price,total:0,parts:{'10x':0,'25x':0,'50x':0,'100x':0,unknown:0}};groups.set(key,g);}const leverage=leverageKey(pt.leverage);g.parts[leverage]=(g.parts[leverage]||0)+val;g.total+=val;}
 return Array.from(groups.values()).sort((a,b)=>a.price-b.price);
 }
-function dominantExchange(g){let best='other',bestVal=0;for(const ex of stackOrder){const v=Number((g.parts||{})[ex]||0);if(v>bestVal){best=ex;bestVal=v;}}return best;}
 function topStackLabels(groups){const out=[];for(const side of ['long','short']){out.push(...groups.filter(g=>g.side===side).sort((a,b)=>b.total-a.total).slice(0,3));}return out;}
 function groupLabelKey(g){return String(g&&g.side||'')+'|'+Number(g&&g.price||0).toFixed(4);}
 function buildCumulativeSeries(groups,side,minP,maxP){const arr=groups.filter(g=>g.side===side&&g.price>=minP&&g.price<=maxP&&g.total>0).sort((a,b)=>side==='long'?b.price-a.price:a.price-b.price);let run=0;return arr.map(g=>{run+=Number(g.total||0);return{price:Number(g.price||0),total:run};});}
@@ -4571,6 +4625,7 @@ function drawWebDataSourceChart(x,W,H){
 if(renderedBandControlsKey!==currentWindowKey())renderBandControls(currentWindowKey());
 if(renderedLabelScaleValue!==labelScale)renderLabelSizeControls();
 if(!renderedTop3ControlsKey||!renderedTop3ControlsKey.startsWith(currentWindowKey()+'|'))renderTop3Controls(currentWindowKey());
+ensureLeverageLegend(currentMap&&currentMap.points);
 if(!currentMap||!currentMap.has_data||!(currentMap.points||[]).length){mapHoverMeta=null;x.fillStyle='#64748b';x.font='14px sans-serif';x.fillText('暂无有效抓取点位',20,24);return;}
 const pts=currentMap.points||[],allGroups=buildStackGroups(pts);const baseMin=Number(currentMap.range_low||Math.min(...pts.map(p=>Number(p.price||0))));const baseMax=Number(currentMap.range_high||Math.max(...pts.map(p=>Number(p.price||0))));const padL=70,padR=78,padT=20,padB=40,pw=W-padL-padR,ph=H-padT-padB,by=padT+ph;const close=Number(currentMap.current_price||0);
 if(!(baseMax>baseMin)){mapHoverMeta=null;x.fillStyle='#64748b';x.font='14px sans-serif';x.fillText('价格区间无效',20,24);return;}
@@ -4578,13 +4633,13 @@ if(mapViewMin==null||mapViewMax==null||!(mapViewMax>mapViewMin)){mapViewMin=base
 [mapViewMin,mapViewMax]=clampMapView(mapViewMin,mapViewMax,baseMin,baseMax);
 const minP=mapViewMin,maxP=mapViewMax,span=Math.max(1e-6,maxP-minP);const groups=sideGroupsForClose(allGroups,close).filter(g=>g.price>=minP&&g.price<=maxP);
 if(!groups.length){mapHoverMeta={pw:pw,padL:padL,padR:padR,baseMin:baseMin,baseMax:baseMax};x.fillStyle='#64748b';x.font='14px sans-serif';x.fillText('当前缩放范围内暂无点位',20,24);return;}
-const maxV=Math.max(1,...groups.map(g=>Number(g.total||0))),leftGridStep=3000000,leftAxisMax=Math.max(leftGridStep,Math.ceil(maxV/leftGridStep)*leftGridStep);const sx=v=>padL+((v-minP)/span)*pw,sy=v=>by-(v/leftAxisMax)*ph;
+const maxV=Math.max(1,...groups.map(g=>Number(g.total||0))),leftGridStep=Math.max(1000000,Math.ceil(maxV/5000000)*1000000),leftAxisMax=Math.max(leftGridStep,Math.ceil(maxV/leftGridStep)*leftGridStep);const sx=v=>padL+((v-minP)/span)*pw,sy=v=>by-(v/leftAxisMax)*ph;
 x.strokeStyle='#e5e7eb';x.font='12px sans-serif';
-for(let val=0;val<=leftAxisMax;val+=leftGridStep){const y=sy(val);x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();x.fillStyle='#64748b';x.fillText(fmtAmt(val),6,y+4);}
+for(let val=0;val<=leftAxisMax;val+=leftGridStep){const y=sy(val);x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();x.fillStyle='#64748b';x.fillText(fmtAxisAmt(val),6,y+4);}
 const priceCount=new Set(groups.map(g=>String(Number(g.price||0).toFixed(4)))).size||groups.length;const barW=Math.max(2,Math.min(10,pw/Math.max(80,priceCount*1.35)));
-for(const g of groups){const px=sx(g.price);let acc=0;for(const ex of stackOrder){const val=Number((g.parts||{})[ex]||0);if(!(val>0))continue;const y0=sy(acc),y1=sy(acc+val),h=Math.max(1,y0-y1),st=exStyle[ex]||exStyle.other;x.fillStyle=st.fill;x.strokeStyle=st.stroke;x.fillRect(px-barW/2,y1,barW,h);x.strokeRect(px-barW/2,y1,barW,h);acc+=val;}const cum=cumulativeAmountFromClose(allGroups,g,close);const topY=sy(g.total);mapBarHoverMeta.push({x:px-barW/2-3,y:topY,w:barW+6,h:Math.max(8,by-topY),price:g.price,total:g.total,cumulative:cum,pct:close>0?((g.price-close)/close*100):0,side:g.side});}
+for(const g of groups){const px=sx(g.price);let acc=0;for(const leverage of leverageOrder){const val=Number((g.parts||{})[leverage]||0);if(!(val>0))continue;const y0=sy(acc),y1=sy(acc+val),h=Math.max(1,y0-y1),st=leverageStyle[leverage]||leverageStyle.unknown;x.fillStyle=st.fill;x.strokeStyle=st.stroke;x.fillRect(px-barW/2,y1,barW,h);x.strokeRect(px-barW/2,y1,barW,h);acc+=val;}const cum=cumulativeAmountFromClose(allGroups,g,close);const topY=sy(g.total);mapBarHoverMeta.push({x:px-barW/2-3,y:topY,w:barW+6,h:Math.max(8,by-topY),price:g.price,total:g.total,cumulative:cum,pct:close>0?((g.price-close)/close*100):0,side:g.side});}
 const cumLong=buildCumulativeSeries(groups,'long',minP,maxP),cumShort=buildCumulativeSeries(groups,'short',minP,maxP);const maxCum=Math.max(0,...(cumLong.length?cumLong.map(it=>it.total):[0]),...(cumShort.length?cumShort.map(it=>it.total):[0]));
-if(maxCum>0){const scy=v=>by-(v/maxCum)*ph;x.strokeStyle='#e5e7eb';x.beginPath();x.moveTo(W-padR,padT);x.lineTo(W-padR,by);x.stroke();x.fillStyle='#475569';x.fillText('累计',W-padR+8,padT-4);for(let i=0;i<=4;i++){const y=padT+ph*(i/4),val=maxCum*(1-i/4);x.fillStyle='#64748b';x.fillText(fmtAmt(val),W-padR+8,y+4);}drawCumulativeLine(x,cumLong,sx,scy,by,'long');drawCumulativeLine(x,cumShort,sx,scy,by,'short');}
+if(maxCum>0){const rightGridStep=100000000,rightAxisMax=Math.max(rightGridStep,Math.ceil(maxCum/rightGridStep)*rightGridStep),scy=v=>by-(v/rightAxisMax)*ph;x.strokeStyle='#e5e7eb';x.beginPath();x.moveTo(W-padR,padT);x.lineTo(W-padR,by);x.stroke();x.fillStyle='#475569';x.fillText('累计',W-padR+8,padT-4);for(let val=0;val<=rightAxisMax;val+=rightGridStep){const y=by-(val/rightAxisMax)*ph;x.fillStyle='#64748b';x.fillText(fmtAxisAmt(val),W-padR+8,y+4);}drawCumulativeLine(x,cumLong,sx,scy,by,'long');drawCumulativeLine(x,cumShort,sx,scy,by,'short');}
 x.fillStyle='#64748b';for(let i=0;i<=6;i++){const p=minP+span*(i/6),px=sx(p),label=fmtPrice(p),lw=x.measureText(label).width;x.fillText(label,Math.max(padL,Math.min(px-lw/2,W-padR-lw)),H-10);}
 drawCurrentPriceMarker(x,close,sx,padT,by,W);
 const top3State=top3Visibility(currentWindowKey()),bandLabels=buildBandLabelEntries(allGroups,close,minP,maxP),bandLabelKeys=new Set(bandLabels.map(groupLabelKey)),labels=topStackLabels(groups).filter(g=>!!top3State[String(g&&g.side||'').toLowerCase()==='short'?'short':'long']);x.font='bold 12px sans-serif';

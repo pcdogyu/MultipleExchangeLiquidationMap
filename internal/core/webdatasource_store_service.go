@@ -192,7 +192,7 @@ func (m *WebDataSourceManager) loadLatestMap(window string) WebDataSourceMapResp
 		status := m.loadStatus()
 		return WebDataSourceMapResponse{HasData: false, Window: window, LastError: status.LastError}
 	}
-	rows, err := m.app.db.Query(`SELECT exchange, side, price, liq_value FROM webdatasource_points WHERE snapshot_id=?`, snap.ID)
+	rows, err := m.app.db.Query(`SELECT exchange, side, leverage, price, liq_value FROM webdatasource_points WHERE snapshot_id=?`, snap.ID)
 	if err != nil {
 		return WebDataSourceMapResponse{HasData: false, Window: window, LastError: err.Error()}
 	}
@@ -207,7 +207,7 @@ func (m *WebDataSourceManager) loadLatestMap(window string) WebDataSourceMapResp
 	groupMap := map[string]*WebDataSourceTopPoint{}
 	for rows.Next() {
 		var pt WebDataSourcePoint
-		if err := rows.Scan(&pt.Exchange, &pt.Side, &pt.Price, &pt.LiqValue); err != nil {
+		if err := rows.Scan(&pt.Exchange, &pt.Side, &pt.Leverage, &pt.Price, &pt.LiqValue); err != nil {
 			continue
 		}
 		points = append(points, pt)

@@ -375,6 +375,7 @@ func Init(db *DB) error {
 		ON analysis_liquidation_backtest_signals(symbol, signal_ts, signal_side, signal_action);`)
 	_ = ensureColumn(db, "market_state", "long_short_ratio", "REAL")
 	_ = ensureColumn(db, "oi_snapshots", "long_short_ratio", "REAL")
+	_ = ensureColumn(db, "webdatasource_points", "leverage", "TEXT NOT NULL DEFAULT ''")
 	return nil
 }
 
@@ -514,6 +515,7 @@ func sqliteSchemaStatements() []string {
 			window_days INTEGER NOT NULL,
 			side TEXT NOT NULL,
 			exchange TEXT NOT NULL,
+			leverage TEXT NOT NULL DEFAULT '',
 			price REAL NOT NULL,
 			liq_value REAL NOT NULL,
 			captured_at INTEGER NOT NULL

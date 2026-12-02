@@ -17,10 +17,11 @@ import (
 )
 
 type tableSpec struct {
-	name     string
-	columns  []string
-	identity bool
-	latest   string
+	name           string
+	columns        []string
+	columnDefaults map[string]string
+	identity       bool
+	latest         string
 }
 
 var tables = []tableSpec{
@@ -36,7 +37,7 @@ var tables = []tableSpec{
 	{name: "webdatasource_settings", columns: []string{"key", "value"}},
 	{name: "webdatasource_runs", identity: true, columns: []string{"id", "started_at", "finished_at", "status", "window_days", "error_message", "records_count", "source_meta_json"}, latest: "started_at"},
 	{name: "webdatasource_snapshots", identity: true, columns: []string{"id", "symbol", "window_days", "captured_at", "range_low", "range_high", "payload_json"}, latest: "captured_at"},
-	{name: "webdatasource_points", identity: true, columns: []string{"id", "snapshot_id", "symbol", "window_days", "side", "exchange", "price", "liq_value", "captured_at"}, latest: "captured_at"},
+	{name: "webdatasource_points", identity: true, columns: []string{"id", "snapshot_id", "symbol", "window_days", "side", "exchange", "leverage", "price", "liq_value", "captured_at"}, columnDefaults: map[string]string{"leverage": "''"}, latest: "captured_at"},
 	{name: "telegram_send_history", identity: true, columns: []string{"id", "sent_at", "send_mode", "group_index", "group_name", "status", "error_text"}, latest: "sent_at"},
 	{name: "analysis_direction_signals", identity: true, columns: []string{"id", "signal_ts", "symbol", "source_group", "direction", "confidence", "signal_price", "analysis_generated_at", "headline", "summary", "verify_horizon_min"}, latest: "signal_ts"},
 	{name: "analysis_liquidation_backtest_signals", identity: true, columns: []string{"id", "signal_ts", "symbol", "source_group", "direction", "confidence", "signal_price", "analysis_generated_at", "headline", "summary", "verify_horizon_min", "signal_action", "signal_side", "signal_label", "second_factor_key", "second_factor_label", "generated_at"}, latest: "signal_ts"},
@@ -165,7 +166,23 @@ func migrateTable(ctx context.Context, src, dst *dbplatform.DB, pgxConn *pgx.Con
 		targetCount, err := countRows(dst, table.name)
 		return 0, targetCount, err
 	}
-	selectSQL := `SELECT ` + identList(table.columns) + ` FROM ` + quoteIdent(table.name)
+	sourceColumns, err := sqliteTableColumnSet(src, table.name)
+	if err != nil {
+		return 0, 0, err
+	}
+	selectParts := make([]string, 0, len(table.columns))
+	for _, column := range table.columns {
+		if sourceColumns[column] {
+			selectParts = append(selectParts, quoteIdent(column))
+			continue
+		}
+		if fallback, ok := table.columnDefaults[column]; ok {
+			selectParts = append(selectParts, fallback+" AS "+quoteIdent(column))
+			continue
+		}
+		return 0, 0, fmt.Errorf("source table %s is missing required column %s", table.name, column)
+	}
+	selectSQL := `SELECT ` + strings.Join(selectParts, ", ") + ` FROM ` + quoteIdent(table.name)
 	rows, err := src.Query(selectSQL)
 	if err != nil {
 		return 0, 0, err
@@ -189,6 +206,29 @@ func migrateTable(ctx context.Context, src, dst *dbplatform.DB, pgxConn *pgx.Con
 	}
 	targetCount, err := countRows(dst, table.name)
 	return sourceCount, targetCount, err
+}
+
+func sqliteTableColumnSet(db *dbplatform.DB, table string) (map[string]bool, error) {
+	rows, err := db.Query(`PRAGMA table_info(` + quoteIdent(table) + `)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, primaryKey int
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &primaryKey); err != nil {
+			return nil, err
+		}
+		columns[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return columns, nil
 }
 
 type sqlRowsCopySource struct {
