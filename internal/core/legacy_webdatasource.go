@@ -3746,7 +3746,9 @@ func (m *WebDataSourceManager) captureWindowV2(session *webDataSourceSession, pr
 	if err := m.runLoggedStep(session.taskCtx, progress, fmt.Sprintf("Capture %s payload", label), func() (string, error) {
 		deadline := webDataSourceCaptureDeadline(session.taskCtx, time.Now(), 8*time.Second)
 		chartEligibleAt := time.Now().Add(2 * time.Second)
-		hookGrace := 1500 * time.Millisecond
+		// A single intercepted response may not contain every point in the rendered chart.
+		// Let the ECharts fallback run before accepting the hook candidate.
+		hookGrace := 3500 * time.Millisecond
 		var fallbackPayload map[string]any
 		fallbackMeta := capturedPayloadMeta{}
 		fallbackPointCount := 0
@@ -3774,7 +3776,7 @@ func (m *WebDataSourceManager) captureWindowV2(session *webDataSourceSession, pr
 						Source:    "hook",
 						HookHits:  hookHits,
 					}
-					if hookHits >= 2 || (!fallbackReadyAt.IsZero() && time.Now().After(fallbackReadyAt)) {
+					if !fallbackReadyAt.IsZero() && time.Now().After(fallbackReadyAt) {
 						payload = fallbackPayload
 						meta = fallbackMeta
 						return fmt.Sprintf("source=%s hookHits=%d points=%d range=[%.2f, %.2f]", meta.Source, meta.HookHits, fallbackPointCount, meta.RangeLow, meta.RangeHigh), nil
@@ -3785,24 +3787,24 @@ func (m *WebDataSourceManager) captureWindowV2(session *webDataSourceSession, pr
 			if time.Now().After(chartEligibleAt) {
 				var chartData map[string]any
 				if err := chromedp.Run(session.taskCtx, chromedp.Evaluate(webDataSourceExtractChartPayloadJS(findTargetPanelJS), &chartData)); err == nil && len(chartData) > 0 {
-					chartPointCount := 0
-					if longPoints, ok := chartData["long"].([]any); ok {
-						chartPointCount += len(longPoints)
-					}
-					if shortPoints, ok := chartData["short"].([]any); ok {
-						chartPointCount += len(shortPoints)
-					}
-					if chartPointCount > 0 {
+					chartPoints, chartRangeLow, chartRangeHigh := normalizeWebDataSourcePayload(chartData)
+					if len(chartPoints) > 0 {
 						payload = chartData
 						meta = capturedPayloadMeta{
-							RangeLow:  toFloatFromAny(chartData["rangeLow"]),
-							RangeHigh: toFloatFromAny(chartData["rangeHigh"]),
+							RangeLow:  firstPositive(chartData, "rangeLow"),
+							RangeHigh: firstPositive(chartData, "rangeHigh"),
 							Source:    "chart",
+						}
+						if meta.RangeLow <= 0 {
+							meta.RangeLow = chartRangeLow
+						}
+						if meta.RangeHigh <= 0 {
+							meta.RangeHigh = chartRangeHigh
 						}
 						var logs []any
 						_ = chromedp.Run(session.taskCtx, chromedp.Evaluate(`window._liqLog || []`, &logs))
 						meta.HookHits = len(logs)
-						return fmt.Sprintf("source=%s hookHits=%d points=%d range=[%.2f, %.2f]", meta.Source, meta.HookHits, chartPointCount, meta.RangeLow, meta.RangeHigh), nil
+						return fmt.Sprintf("source=%s hookHits=%d points=%d range=[%.2f, %.2f]", meta.Source, meta.HookHits, len(chartPoints), meta.RangeLow, meta.RangeHigh), nil
 					}
 					if debugInfo, ok := chartData["debug"]; ok {
 						if rawDebug, err := json.Marshal(debugInfo); err == nil {
