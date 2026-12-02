@@ -1088,7 +1088,7 @@ func webDataSourceExtractChartPayloadJS(findTargetPanelJS string) string {
 			}
 			if (reactPayload && isOption(option)) break;
 		}
-		if (reactPayload) {
+		if (reactPayload && !isOption(option)) {
 			debug.payloadFrom = 'react-owner';
 			const payload = Object.assign({}, reactPayload);
 			payload.source = 'react-state';
