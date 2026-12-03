@@ -1068,7 +1068,17 @@ func captureCanvasJPEGWithScale(pageURL, selector string, width, height int, dev
 }
 
 func (a *App) captureMonitorScreenshotJPEG(windowDays int) ([]byte, error) {
-	pageURL := capturePageURL("/monitor?capture=1")
+	query := url.Values{}
+	query.Set("capture", "1")
+	preferences := a.LoadMonitorHeatReportBandPreferences()
+	if preferences.Configured {
+		bands := make([]string, 0, len(preferences.Bands))
+		for _, band := range preferences.Bands {
+			bands = append(bands, strconv.Itoa(band))
+		}
+		query.Set("bands", strings.Join(bands, ","))
+	}
+	pageURL := capturePageURL("/monitor?" + query.Encode())
 	prepare := fmt.Sprintf(`(async()=>{ if (typeof setTheme==='function') setTheme('light'); if (typeof setWindow==='function') { await setWindow(%d); } return true; })()`, windowDays)
 	wait := fmt.Sprintf(`(function(){ const btn=document.querySelector('.btns button[data-days=%q]'); const wrap=document.getElementById('heatReport'); const state=window.__monitorLoadState||{}; if(!btn || !btn.classList.contains('active') || !wrap) return false; if(state.pending) return false; if(!state.done) return false; if(Number(state.days||-1)!==%d) return false; if(state.error) return false; const table=wrap.querySelector('table'); const hint=(wrap.textContent||'').trim(); return !!(state.heatReady || table || hint.length>0); })()`, strconv.Itoa(windowDays), windowDays)
 	return captureElementJPEG(pageURL, "#heatReport", 1440, 1200, prepare, wait)

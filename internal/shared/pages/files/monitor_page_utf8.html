@@ -24,7 +24,7 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui
 .main-grid{display:grid;grid-template-columns:1.45fr .9fr;gap:10px}.stack{display:grid;gap:10px}
 table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:center}thead th{background:#5d7291;color:#fff;font-size:13px}
 .heat-report-table{table-layout:fixed;font-weight:800;color:#34445a;font-size:16px}.heat-report-table th,.heat-report-table td{border:1px solid #f4f6f8;padding:8px 6px;font-weight:800}.heat-report-table .title th{background:#394c66;color:#fff;font-size:20px;padding:12px 6px}.heat-report-table .spot th{background:#394c66;color:#fff;text-align:left;padding-left:46px;font-size:18px}.heat-report-table .spot .price{text-align:left;padding-left:36px}.heat-report-table .group th{background:#d8dde5;color:#34445a;font-size:16px}.heat-report-table .group .down{background:#f3e9c3;color:#c96f34}.heat-report-table .sub th{background:#d8dde5;color:#34445a;font-size:16px}.heat-report-table .sub .down{background:#f5edc8;color:#c96f34}.heat-report-table tbody tr{background:#eeeeee}.heat-report-table tbody tr.alt{background:#e0e0e0}.heat-report-table tbody tr.hot{background:#d4d4d4}.heat-report-table tbody tr.longest{background:#e6e6e6}.heat-report-table .down-cell,.heat-report-table .diff-cell.diff-long{color:#cf7436}.heat-report-table .diff-cell.diff-short{color:#34445a}.heat-report-table .diff-cell.diff-flat{color:#34445a}.heat-report-table .up-cell{color:#34445a}
-.heat-report-filters{display:flex;flex-wrap:wrap;gap:7px 10px;margin:0 0 10px}.heat-report-filter{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;color:var(--text);font-size:13px;white-space:nowrap;cursor:pointer}.heat-report-filter input{margin:0;accent-color:var(--accent)}.heat-report-table-scroll{max-width:100%;overflow-x:auto}.heat-report-top .heat-report-table{min-width:760px}
+.heat-report-filters{display:flex;flex-wrap:wrap;gap:7px 10px;margin:0 0 10px}.heat-report-filter{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;color:var(--text);font-size:13px;white-space:nowrap;cursor:pointer}.heat-report-filter input{margin:0;accent-color:var(--accent)}.heat-report-filter-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px}.heat-report-save{border:1px solid var(--accent);border-radius:7px;background:var(--accent);color:#fff;padding:6px 12px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.heat-report-save:disabled{opacity:.6;cursor:wait}.heat-report-save-status{font-size:12px;color:var(--muted)}.heat-report-table-scroll{max-width:100%;overflow-x:auto}.heat-report-top .heat-report-table{min-width:760px}
 .metric{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}.metric:last-child{border-bottom:0}
 .bar-row{display:grid;grid-template-columns:72px 1fr 54px;gap:10px;align-items:center;margin:8px 0}.bar{height:10px;background:#e7edf5;border-radius:999px;overflow:hidden}.fill{height:100%;background:linear-gradient(90deg,#56b6d7,#3f7fb1)}
 .triple{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
@@ -36,7 +36,7 @@ table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid var(--li
 <div class="wrap">
 <div class="hero"><div class="hero-title">ETH 清算雷区监控（Beta）</div><div id="heroTime" class="hero-meta">加载中...</div></div>
 <div class="panel topbar"><div class="hint">按 0 / 1 / 7 / 3 快捷切换 日内 / 1天 / 7天 / 30天</div><div class="btns"><button data-days="0">日内</button><button data-days="1">1天</button><button data-days="7">7天</button><button data-days="30" class="active">30天</button></div></div>
-<div class="panel"><h3>雷区速报</h3><div id="heatReportFilters" class="heat-report-filters" aria-label="雷区速报点位显示范围"></div><div id="heatReportTop" class="heat-report-top"><div class="hint">加载中...</div></div></div>
+<div class="panel"><h3>雷区速报</h3><div id="heatReportFilters" class="heat-report-filters" aria-label="雷区速报点位显示范围"></div><div class="heat-report-filter-actions"><button id="saveHeatReportBands" class="heat-report-save" type="button" onclick="saveMonitorHeatReportBands()">保存并更新 Telegram 雷区图</button><span id="heatReportSaveStatus" class="heat-report-save-status" role="status" aria-live="polite"></span></div><div id="heatReportTop" class="heat-report-top"><div class="hint">加载中...</div></div></div>
 <div class="grid">
 <div class="panel"><h3>顶部结论卡</h3><div id="topCards" class="subgrid"><div class="card"><div class="label">ETH现价</div><div class="val ">--</div></div><div class="card"><div class="label">短线倾向</div><div class="val ">加载中</div></div><div class="card"><div class="label">20点内失衡</div><div class="val ">--</div></div><div class="card"><div class="label">50点内判断</div><div class="val ">加载中</div></div></div></div>
 <div class="panel sidebox"><h3>市场状态</h3><div id="marketState" class="state-list"><div class="hint">加载中...</div></div></div>
@@ -73,6 +73,34 @@ const monitorHeatReportHiddenBandsKey='monitor_heat_report_hidden_bands_v1';
 function normalizeHeatReportBandKey(value){
   const band=Number(value);
   return Number.isFinite(band)&&band>0?String(band):'';
+}
+
+const monitorCaptureVisibleBands=(function(){
+  if(!monitorCaptureMode) return null;
+  try{
+    const params=new URLSearchParams(window.location.search);
+    if(!params.has('bands')) return null;
+    return new Set(params.get('bands').split(',').map(normalizeHeatReportBandKey).filter(Boolean));
+  }catch(_){return null;}
+})();
+let monitorHeatReportSelectedBands=null;
+
+function isHeatReportBandVisible(bandKey){
+  if(monitorCaptureVisibleBands!==null) return monitorCaptureVisibleBands.has(bandKey);
+  if(monitorHeatReportSelectedBands!==null) return monitorHeatReportSelectedBands.has(bandKey);
+  return !monitorHeatReportHiddenBands.has(bandKey);
+}
+
+async function loadMonitorHeatReportBandPreferences(){
+  if(monitorCaptureMode) return;
+  try{
+    const response=await fetch('/api/monitor/heat-report-bands',{cache:'no-store'});
+    if(!response.ok) return;
+    const preferences=await response.json();
+    if(preferences&&preferences.configured===true&&Array.isArray(preferences.bands)){
+      monitorHeatReportSelectedBands=new Set(preferences.bands.map(normalizeHeatReportBandKey).filter(Boolean));
+    }
+  }catch(_){}
 }
 
 function loadMonitorHeatReportHiddenBands(){
@@ -512,6 +540,8 @@ function renderTopCards(d){
 
 
 
+const heatReportHotBands={20:true,50:true,80:true,100:true,200:true,300:true};
+
 function heatReportRowClass(i,band,hot){
   const baseBg={40:true,60:true};
   const useBaseBg=!!baseBg[Number(band)];
@@ -519,6 +549,16 @@ function heatReportRowClass(i,band,hot){
   if(!useBaseBg&&i%2) classes.push('alt');
   if(!useBaseBg&&hot&&hot[band]) classes.push('hot');
   return classes.join(' ');
+}
+
+function repaintHeatReportRowStriping(table){
+  if(!table) return;
+  let visibleIndex=0;
+  table.querySelectorAll('tbody tr[data-band]').forEach(function(row){
+    if(row.hidden) return;
+    row.className=heatReportRowClass(visibleIndex,Number(row.dataset.band),heatReportHotBands);
+    visibleIndex++;
+  });
 }
 
 function renderHeatReportFilters(bands){
@@ -529,9 +569,32 @@ function renderHeatReportFilters(bands){
   if(filters.dataset.bands===signature) return;
   filters.dataset.bands=signature;
   filters.innerHTML=pointBands.map(function(band){
-    const checked=monitorHeatReportHiddenBands.has(band)?'':' checked';
+    const checked=isHeatReportBandVisible(band)?' checked':'';
     return '<label class="heat-report-filter"><input type="checkbox" data-heat-report-band="'+band+'"'+checked+'><span>'+band+'点内</span></label>';
   }).join('');
+}
+
+async function saveMonitorHeatReportBands(){
+  const button=document.getElementById('saveHeatReportBands');
+  const status=document.getElementById('heatReportSaveStatus');
+  const filters=document.getElementById('heatReportFilters');
+  if(!button||!filters) return;
+  const bands=Array.from(filters.querySelectorAll('input[data-heat-report-band]:checked')).map(function(input){return Number(input.dataset.heatReportBand);}).filter(function(band){return Number.isFinite(band)&&band>0;});
+  button.disabled=true;
+  if(status) status.textContent='正在保存并更新 Telegram 雷区图...';
+  try{
+    const response=await fetch('/api/monitor/heat-report-bands',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bands:bands})});
+    const result=await response.json().catch(function(){return {};});
+    if(!response.ok) throw new Error(String(result.error||result.message||('HTTP '+response.status)));
+    monitorHeatReportSelectedBands=new Set((Array.isArray(result.bands)?result.bands:bands).map(normalizeHeatReportBandKey).filter(Boolean));
+    if(status){
+      status.textContent=result.telegram_started?'点位已保存，'+String(result.telegram_message||'Telegram 雷区图更新任务已启动')+'。可在消息通道查看发送结果。':'点位已保存；'+String(result.telegram_message||'Telegram 雷区图未更新');
+    }
+  }catch(err){
+    if(status) status.textContent='保存失败：'+String((err&&err.message)||err||'请求失败');
+  }finally{
+    button.disabled=false;
+  }
 }
 
 function renderHeatReportTable(d,bands,applyPointFilters){
@@ -539,7 +602,6 @@ function renderHeatReportTable(d,bands,applyPointFilters){
   const peaks=resolveMonitorPeaks(anchorPrice);
   const topUp=(peaks&&peaks.up)||{price:0,v:0,cum:0};
   const topDown=(peaks&&peaks.down)||{price:0,v:0,cum:0};
-  const hot={20:true,50:true,80:true,100:true,200:true,300:true};
   const dateText=formatHeatReportDateTime(d.generated_at||Date.now());
   let html='<div class="heat-report-table-scroll"><table class="heat-report-table"><thead>'+
     '<tr class="title"><th colspan="6">ETH 清算雷区速报（'+dateText+'）</th></tr>'+
@@ -547,16 +609,18 @@ function renderHeatReportTable(d,bands,applyPointFilters){
     '<tr class="group"><th rowspan="2">范围</th><th colspan="2" class="down">下方多单</th><th colspan="2">上方空单</th><th rowspan="2">差值（亿）</th></tr>'+
     '<tr class="sub"><th class="down">价格</th><th class="down">累计（亿）</th><th>价格</th><th>累计（亿）</th></tr>'+
     '</thead><tbody>';
+  let visibleRowIndex=0;
   for(let i=0;i<bands.length;i++){
     const b=bands[i];
     const bandKey=normalizeHeatReportBandKey(b&&b.band);
-    if(!bandKey||(applyPointFilters&&monitorHeatReportHiddenBands.has(bandKey))) continue;
+    if(!bandKey||(applyPointFilters&&!isHeatReportBandVisible(bandKey))) continue;
     const band=Number(bandKey);
     const up=Number(b.up_notional_usd||0);
     const down=Number(b.down_notional_usd||0);
-    const cls=heatReportRowClass(i,band,hot);
+    const cls=heatReportRowClass(visibleRowIndex,band,heatReportHotBands);
     const diffClass=down>up?'diff-long':(up>down?'diff-short':'diff-flat');
     html+='<tr class="'+cls+'" data-band="'+bandKey+'"><td>'+bandKey+'点内</td><td class="down-cell">'+fmtHeatPrice(b.down_price)+'</td><td class="down-cell">'+amountYi(down)+'</td><td class="up-cell">'+fmtHeatPrice(b.up_price)+'</td><td class="up-cell">'+amountYi(up)+'</td><td class="diff-cell '+diffClass+'">'+signedAmountYiDiff(down,up)+'</td></tr>';
+    visibleRowIndex++;
   }
   const topUpCum=Number(topUp.cum||0);
   const topDownCum=Number(topDown.cum||0);
@@ -583,7 +647,7 @@ function renderHeatReport(d){
   }
   renderHeatReportFilters(bands);
   if(topWrap) topWrap.innerHTML=renderHeatReportTable(d,bands,true);
-  if(detailWrap) detailWrap.innerHTML=renderHeatReportTable(d,bands,false);
+  if(detailWrap) detailWrap.innerHTML=renderHeatReportTable(d,bands,monitorCaptureMode);
 }
 
 function renderImbalance(d){
@@ -813,9 +877,14 @@ if(heatReportFilters) heatReportFilters.addEventListener('change',function(event
   if(!bandKey) return;
   if(input.checked) monitorHeatReportHiddenBands.delete(bandKey);
   else monitorHeatReportHiddenBands.add(bandKey);
+  if(monitorHeatReportSelectedBands!==null){
+    if(input.checked) monitorHeatReportSelectedBands.add(bandKey);
+    else monitorHeatReportSelectedBands.delete(bandKey);
+  }
   saveMonitorHeatReportHiddenBands();
   const row=document.querySelector('#heatReportTop tr[data-band="'+bandKey+'"]');
   if(row) row.hidden=!input.checked;
+  repaintHeatReportRowStriping(document.querySelector('#heatReportTop .heat-report-table'));
 });
 document.querySelectorAll('button[data-days]').forEach(function(b){b.onclick=function(){setWindow(Number(b.dataset.days)).catch(function(){});};});
 document.addEventListener('keydown',function(e){
@@ -830,13 +899,16 @@ if(!monitorCaptureMode){
     load().catch(function(){});
   },30000);
 }
-const preferredMonitorDays=loadRequestedWindowDays();
-if(preferredMonitorDays!=null&&preferredMonitorDays!==currentDays){
-  saveSharedWindowDays(preferredMonitorDays);
-  setWindow(preferredMonitorDays).catch(function(){load().catch(function(){});});
-}else{
-  load({days:preferredMonitorDays!=null?preferredMonitorDays:currentDays}).catch(function(){});
-}
+(async function(){
+  await loadMonitorHeatReportBandPreferences();
+  const preferredMonitorDays=loadRequestedWindowDays();
+  if(preferredMonitorDays!=null&&preferredMonitorDays!==currentDays){
+    saveSharedWindowDays(preferredMonitorDays);
+    setWindow(preferredMonitorDays).catch(function(){load().catch(function(){});});
+  }else{
+    load({days:preferredMonitorDays!=null?preferredMonitorDays:currentDays}).catch(function(){});
+  }
+})().catch(function(){load().catch(function(){});});
 (async function(){
   try{
     const r=await fetch('/api/version');

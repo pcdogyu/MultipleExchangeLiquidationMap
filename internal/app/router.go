@@ -14,7 +14,7 @@ func NewRouter(core *liqmap.App, debug bool) *http.ServeMux {
 	set := adapters.NewSet(core)
 	mountCoreModules(mux, set.Core)
 	mountAdminModules(mux, set.Admin)
-	monitor.Mount(mux)
+	monitor.Mount(mux, adapters.NewMonitor(core))
 	mountMarketModules(mux, set.Market)
 	system.Mount(mux, debug)
 	return mux
