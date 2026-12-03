@@ -1436,12 +1436,39 @@ func webDataSourceExtractChartAxesJS(findTargetPanelJS string) string {
 				const min = Number(extent && extent[0]);
 				const max = Number(extent && extent[1]);
 				if (!Number.isFinite(min) || !Number.isFinite(max) || !(max > min)) return null;
+				const axisOption = axisOptions[index] || axisModel.option || {};
+				const compactLabel = value => {
+					const n = Number(value);
+					const abs = Math.abs(n);
+					const unit = abs >= 1e9 ? 1e9 : abs >= 1e6 ? 1e6 : abs >= 1e3 ? 1e3 : 1;
+					const suffix = unit === 1e9 ? 'B' : unit === 1e6 ? 'M' : unit === 1e3 ? 'K' : '';
+					if (!suffix) return String(Math.round(n * 100) / 100);
+					const scaled = n / unit;
+					const truncated = Math.trunc(scaled * 100) / 100;
+					return truncated.toFixed(2) + suffix;
+				};
 				const labelFor = (tick, fallback, tickIndex) => {
+					const value = Number(tick && typeof tick === 'object' ? tick.value : tick);
+					const axisFormatter = axisOption.axisLabel && axisOption.axisLabel.formatter;
+					if (typeof axisFormatter === 'function') {
+						try {
+							const formatted = axisFormatter(value, Number(tickIndex || 0));
+							if (formatted != null && String(formatted).trim() !== '') {
+								const text = String(formatted).trim();
+								return /^[-+]?\d+(?:\.\d+)?$/.test(text) ? compactLabel(value) : text;
+							}
+						} catch (_) {}
+					} else if (typeof axisFormatter === 'string') {
+						return axisFormatter.replace(/\{value\}/g, String(value));
+					}
 					try {
 						const label = axisModel.getFormattedLabel(tick, Number(tickIndex || 0));
-						if (label != null && String(label).trim() !== '') return String(label);
+						if (label != null && String(label).trim() !== '') {
+							const text = String(label).trim();
+							return /^[-+]?\d+(?:\.\d+)?$/.test(text) ? compactLabel(value) : text;
+						}
 					} catch (_) {}
-					return String(fallback);
+					return Number.isFinite(value) ? compactLabel(value) : String(fallback);
 				};
 				const rawTicks = typeof scale.getTicks === 'function' ? scale.getTicks() : [];
 				const ticks = [];
@@ -1459,7 +1486,6 @@ func webDataSourceExtractChartAxesJS(findTargetPanelJS string) string {
 						if (delta > 0 && (!(interval > 0) || delta < interval)) interval = delta;
 					}
 				}
-				const axisOption = axisOptions[index] || axisModel.option || {};
 				return {
 					position: String(axisOption.position || ''),
 					min,
@@ -4648,7 +4674,9 @@ function fmtAmt(n){n=Number(n||0);if(!isFinite(n))return '-';if(n>=1e9)return (n
 function fmtAxisAmt(n){n=Number(n||0);if(!isFinite(n))return '-';if(n>=1e9)return Math.round(n/1e9)+'B';if(n>=1e6)return Math.round(n/1e6)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(Math.round(n));}
 function fmtAxisLimit(n){n=Number(n||0);if(!isFinite(n))return '-';if(n>=1e9)return (n/1e9).toFixed(2)+'B';if(n>=1e6)return (n/1e6).toFixed(2)+'M';if(n>=1e3)return (n/1e3).toFixed(2)+'K';return n.toFixed(2);}
 function niceAxisStep(maxValue,targetIntervals){maxValue=Number(maxValue||0);targetIntervals=Math.max(1,Number(targetIntervals||6));if(!(maxValue>0))return 1;const raw=maxValue/targetIntervals,scale=Math.pow(10,Math.floor(Math.log10(raw))),ratio=raw/scale;return (ratio<=1?1:ratio<=2?2:ratio<=2.5?2.5:ratio<=5?5:10)*scale;}
-function resolveMapAxis(remote,fallbackMax,fallbackStep){const r=remote||{},min=Number(r.min),max=Number(r.max),valid=Number.isFinite(min)&&Number.isFinite(max)&&max>min;const axisMin=valid?min:0,axisMax=valid?max:Math.max(1,Number(fallbackMax||1)),interval=Number(r.interval||fallbackStep||niceAxisStep(axisMax,6));let ticks=valid&&Array.isArray(r.ticks)?r.ticks.map(t=>({value:Number(t&&t.value),label:String(t&&t.label!=null?t.label:'')})).filter(t=>Number.isFinite(t.value)&&t.value>=axisMin&&t.value<=axisMax):[];if(!ticks.length&&interval>0){let v=valid?Math.ceil(axisMin/interval)*interval:0;for(let i=0;v<axisMax&&i<1000;i++,v+=interval)ticks.push({value:v,label:''});}ticks.sort((a,b)=>a.value-b.value);if(!valid)ticks=ticks.map(t=>({value:t.value,label:fmtAxisAmt(t.value)}));return{min:axisMin,max:axisMax,minLabel:valid?String(r.min_label||''):fmtAxisAmt(axisMin),maxLabel:valid?String(r.max_label||''):fmtAxisLimit(axisMax),interval,ticks};}
+function fmtCoinglassAxisAmt(value){const n=Number(value||0),abs=Math.abs(n),unit=abs>=1e9?1e9:(abs>=1e6?1e6:(abs>=1e3?1e3:1)),suffix=unit===1e9?'B':(unit===1e6?'M':(unit===1e3?'K':''));if(!suffix)return String(Math.round(n*100)/100);return(Math.trunc((n/unit)*100)/100).toFixed(2)+suffix;}
+function normalizeCoinglassAxisLabel(value,label){const text=String(label==null?'':label).trim();return !text||/^[-+]?\d+(?:\.\d+)?$/.test(text)?fmtCoinglassAxisAmt(value):text;}
+function resolveMapAxis(remote,fallbackMax,fallbackStep){const r=remote||{},min=Number(r.min),max=Number(r.max),valid=Number.isFinite(min)&&Number.isFinite(max)&&max>min;const axisMin=valid?min:0,axisMax=valid?max:Math.max(1,Number(fallbackMax||1)),interval=Number(r.interval||fallbackStep||niceAxisStep(axisMax,6));let ticks=valid&&Array.isArray(r.ticks)?r.ticks.map(t=>({value:Number(t&&t.value),label:normalizeCoinglassAxisLabel(Number(t&&t.value),t&&t.label)})).filter(t=>Number.isFinite(t.value)&&t.value>=axisMin&&t.value<=axisMax):[];if(!ticks.length&&interval>0){let v=valid?Math.ceil(axisMin/interval)*interval:0;for(let i=0;v<axisMax&&i<1000;i++,v+=interval)ticks.push({value:v,label:''});}ticks.sort((a,b)=>a.value-b.value);if(!valid)ticks=ticks.map(t=>({value:t.value,label:fmtAxisAmt(t.value)}));return{min:axisMin,max:axisMax,minLabel:valid?normalizeCoinglassAxisLabel(axisMin,r.min_label):fmtAxisAmt(axisMin),maxLabel:valid?normalizeCoinglassAxisLabel(axisMax,r.max_label):fmtAxisLimit(axisMax),interval,ticks};}
 function mapAxisY(axis,value,padT,by){const y=by-((Number(value)-axis.min)/Math.max(1e-12,axis.max-axis.min))*(by-padT);return Math.max(padT,Math.min(by,y));}
 function mapAxisHasTick(axis,value){const eps=Math.max(1,Math.abs(value))*1e-9;return(axis.ticks||[]).some(t=>Math.abs(Number(t.value)-value)<=eps);}
 function drawMapYAxis(x,axis,side,padT,by,padL,padR,W,drawGrid){const at=side==='left'?padL:W-padR;x.strokeStyle='#e5e7eb';x.beginPath();x.moveTo(at,padT);x.lineTo(at,by);x.stroke();if(drawGrid){for(const v of [axis.min,axis.max]){const y=mapAxisY(axis,v,padT,by);x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();}}const drawLabel=(value,label)=>{const y=mapAxisY(axis,value,padT,by);if(y<padT-2||y>by+2)return;x.fillStyle='#64748b';x.fillText(label||fmtAxisAmt(value),side==='left'?6:W-padR+8,y+4);};for(const tick of axis.ticks||[]){const value=Number(tick.value),y=mapAxisY(axis,value,padT,by);if(y<padT-2||y>by+2)continue;if(drawGrid){x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();}drawLabel(value,tick.label);}if(!mapAxisHasTick(axis,axis.min))drawLabel(axis.min,axis.minLabel||fmtAxisAmt(axis.min));if(!mapAxisHasTick(axis,axis.max))drawLabel(axis.max,axis.maxLabel||fmtAxisLimit(axis.max));}
