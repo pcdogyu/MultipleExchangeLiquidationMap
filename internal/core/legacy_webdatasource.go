@@ -1365,9 +1365,10 @@ func webDataSourceExtractChartPayloadJS(findTargetPanelJS string) string {
 func webDataSourceExtractChartAxesJS(findTargetPanelJS string) string {
 	return `(() => {
 		const panel = ` + findTargetPanelJS + `;
-		if (!panel || !window.echarts || typeof window.echarts.getInstanceByDom !== 'function') return null;
+		if (!panel) return null;
 		const chartRoot = panel.querySelector('.echarts-for-react');
 		if (!chartRoot) return null;
+		const isChartInstance = value => !!value && typeof value.getOption === 'function' && (typeof value.getModel === 'function' || !!value._model);
 		const targets = [chartRoot].concat(Array.from(chartRoot.querySelectorAll('*')).filter(Boolean));
 		let owner = chartRoot.parentElement;
 		for (let depth = 0; owner && depth < 12; depth++, owner = owner.parentElement) {
@@ -1375,10 +1376,12 @@ func webDataSourceExtractChartAxesJS(findTargetPanelJS string) string {
 			if (owner === panel) break;
 		}
 		let instance = null;
-		for (const target of targets) {
-			try { instance = window.echarts.getInstanceByDom(target); } catch (_) { instance = null; }
-			if (instance && typeof instance.getModel === 'function' && typeof instance.getOption === 'function') break;
-			instance = null;
+		if (window.echarts && typeof window.echarts.getInstanceByDom === 'function') {
+			for (const target of targets) {
+				try { instance = window.echarts.getInstanceByDom(target); } catch (_) { instance = null; }
+				if (isChartInstance(instance)) break;
+				instance = null;
+			}
 		}
 		if (!instance) {
 			const queue = [];
@@ -1400,10 +1403,17 @@ func webDataSourceExtractChartAxesJS(findTargetPanelJS string) string {
 			for (let i = 0; i < queue.length; i++) {
 				const item = queue[i];
 				const value = item.value;
-				if (typeof value.getModel === 'function' && typeof value.getOption === 'function') {
+				if (isChartInstance(value)) {
 					instance = value;
 					break;
 				}
+				try {
+					if (typeof value.getEchartsInstance === 'function') {
+						const nested = value.getEchartsInstance();
+						if (isChartInstance(nested)) { instance = nested; break; }
+						push(nested, item.depth + 1);
+					}
+				} catch (_) {}
 				if (item.depth >= 10) continue;
 				let keys = [];
 				try { keys = Object.getOwnPropertyNames(value); } catch (_) {}
@@ -1416,7 +1426,7 @@ func webDataSourceExtractChartAxesJS(findTargetPanelJS string) string {
 		if (!instance) return null;
 		const option = instance.getOption() || {};
 		const axisOptions = Array.isArray(option.yAxis) ? option.yAxis : (option.yAxis ? [option.yAxis] : []);
-		const model = instance.getModel();
+		const model = typeof instance.getModel === 'function' ? instance.getModel() : instance._model;
 		const extractAxis = index => {
 			try {
 				const axisModel = model.getComponent('yAxis', index);
