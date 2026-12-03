@@ -261,10 +261,16 @@ func (m *WebDataSourceManager) loadLatestMap(window string) WebDataSourceMapResp
 	}
 	sort.Slice(contrib, func(i, j int) bool { return contrib[i].NotionalUSD > contrib[j].NotionalUSD })
 	currentPrice := 0.0
+	chartAxes := WebDataSourceChartAxes{}
 	if strings.TrimSpace(payloadRaw) != "" {
 		var payload map[string]any
 		if err := json.Unmarshal([]byte(payloadRaw), &payload); err == nil {
 			currentPrice = webDataSourcePayloadCurrentPrice(payload, snap.RangeLow, snap.RangeHigh)
+			if rawAxes, ok := payload["chart_axes"]; ok {
+				if encodedAxes, err := json.Marshal(rawAxes); err == nil {
+					_ = json.Unmarshal(encodedAxes, &chartAxes)
+				}
+			}
 		}
 	}
 	if currentPrice <= 0 && snap.RangeHigh > snap.RangeLow {
@@ -285,6 +291,8 @@ func (m *WebDataSourceManager) loadLatestMap(window string) WebDataSourceMapResp
 		TopShorts:     topShorts,
 		LongTotal:     longTotal,
 		ShortTotal:    shortTotal,
+		LeftAxis:      chartAxes.Left,
+		RightAxis:     chartAxes.Right,
 		ByExchange:    contrib,
 		Points:        points,
 		Snapshot:      &snap,

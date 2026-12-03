@@ -133,6 +133,25 @@ type WebDataSourceTopPoint struct {
 	LiqValue float64 `json:"liq_value"`
 }
 
+type WebDataSourceAxisTick struct {
+	Value float64 `json:"value"`
+	Label string  `json:"label"`
+}
+
+type WebDataSourceAxisScale struct {
+	Min      float64                 `json:"min"`
+	Max      float64                 `json:"max"`
+	MinLabel string                  `json:"min_label"`
+	MaxLabel string                  `json:"max_label"`
+	Interval float64                 `json:"interval,omitempty"`
+	Ticks    []WebDataSourceAxisTick `json:"ticks"`
+}
+
+type WebDataSourceChartAxes struct {
+	Left  *WebDataSourceAxisScale `json:"left"`
+	Right *WebDataSourceAxisScale `json:"right"`
+}
+
 type WebDataSourceSnapshotMeta struct {
 	ID         int64   `json:"id"`
 	Symbol     string  `json:"symbol"`
@@ -157,6 +176,8 @@ type WebDataSourceMapResponse struct {
 	TopShorts     []WebDataSourceTopPoint    `json:"top_shorts"`
 	LongTotal     float64                    `json:"long_total"`
 	ShortTotal    float64                    `json:"short_total"`
+	LeftAxis      *WebDataSourceAxisScale    `json:"left_axis,omitempty"`
+	RightAxis     *WebDataSourceAxisScale    `json:"right_axis,omitempty"`
 	ByExchange    []ExchangeContribution     `json:"by_exchange"`
 	Points        []WebDataSourcePoint       `json:"points"`
 	LastError     string                     `json:"last_error,omitempty"`
@@ -1338,6 +1359,83 @@ func webDataSourceExtractChartPayloadJS(findTargetPanelJS string) string {
 		if (currentPrice > 0) payload.lastPrice = currentPrice;
 		payload.debug = debug;
 		return payload;
+	})()`
+}
+
+func webDataSourceExtractChartAxesJS(findTargetPanelJS string) string {
+	return `(() => {
+		const panel = ` + findTargetPanelJS + `;
+		if (!panel || !window.echarts || typeof window.echarts.getInstanceByDom !== 'function') return null;
+		const chartRoot = panel.querySelector('.echarts-for-react');
+		if (!chartRoot) return null;
+		const targets = [chartRoot].concat(Array.from(chartRoot.querySelectorAll('*')).filter(Boolean));
+		let owner = chartRoot.parentElement;
+		for (let depth = 0; owner && depth < 12; depth++, owner = owner.parentElement) {
+			targets.push(owner);
+			if (owner === panel) break;
+		}
+		let instance = null;
+		for (const target of targets) {
+			try { instance = window.echarts.getInstanceByDom(target); } catch (_) { instance = null; }
+			if (instance && typeof instance.getModel === 'function' && typeof instance.getOption === 'function') break;
+			instance = null;
+		}
+		if (!instance) return null;
+		const option = instance.getOption() || {};
+		const axisOptions = Array.isArray(option.yAxis) ? option.yAxis : (option.yAxis ? [option.yAxis] : []);
+		const model = instance.getModel();
+		const extractAxis = index => {
+			try {
+				const axisModel = model.getComponent('yAxis', index);
+				const scale = axisModel && axisModel.axis && axisModel.axis.scale;
+				if (!axisModel || !scale || typeof scale.getExtent !== 'function') return null;
+				const extent = scale.getExtent();
+				const min = Number(extent && extent[0]);
+				const max = Number(extent && extent[1]);
+				if (!Number.isFinite(min) || !Number.isFinite(max) || !(max > min)) return null;
+				const labelFor = (tick, fallback, tickIndex) => {
+					try {
+						const label = axisModel.getFormattedLabel(tick, Number(tickIndex || 0));
+						if (label != null && String(label).trim() !== '') return String(label);
+					} catch (_) {}
+					return String(fallback);
+				};
+				const rawTicks = typeof scale.getTicks === 'function' ? scale.getTicks() : [];
+				const ticks = [];
+				for (let i = 0; i < rawTicks.length; i++) {
+					const tick = rawTicks[i];
+					const value = Number(tick && typeof tick === 'object' ? tick.value : tick);
+					if (!Number.isFinite(value)) continue;
+					ticks.push({value, label: labelFor(tick, value, i)});
+				}
+				let interval = 0;
+				try { interval = Number(typeof scale.getInterval === 'function' ? scale.getInterval() : 0); } catch (_) {}
+				if (!(interval > 0) && ticks.length > 1) {
+					for (let i = 1; i < ticks.length; i++) {
+						const delta = Math.abs(ticks[i].value - ticks[i - 1].value);
+						if (delta > 0 && (!(interval > 0) || delta < interval)) interval = delta;
+					}
+				}
+				const axisOption = axisOptions[index] || axisModel.option || {};
+				return {
+					position: String(axisOption.position || ''),
+					min,
+					max,
+					min_label: labelFor({value: min}, min),
+					max_label: labelFor({value: max}, max),
+					interval,
+					ticks
+				};
+			} catch (_) { return null; }
+		};
+		const axes = axisOptions.map((_, index) => extractAxis(index)).filter(Boolean);
+		let left = axes.find(axis => axis.position === 'left') || null;
+		let right = axes.find(axis => axis.position === 'right') || null;
+		if (!left && axes.length) left = axes[0];
+		if (!right && axes.length > 1) right = axes.find(axis => axis !== left) || axes[1];
+		if (!left && !right) return null;
+		const clean = axis => axis ? ({min: axis.min, max: axis.max, min_label: axis.min_label, max_label: axis.max_label, interval: axis.interval, ticks: axis.ticks}) : null;
+		return {left: clean(left), right: clean(right)};
 	})()`
 }
 
@@ -3848,6 +3946,22 @@ func (m *WebDataSourceManager) captureWindowV2(session *webDataSourceSession, pr
 	}); err != nil {
 		return nil, capturedPayloadMeta{}, err
 	}
+	var axes WebDataSourceChartAxes
+	if err := chromedp.Run(session.taskCtx, chromedp.Evaluate(webDataSourceExtractChartAxesJS(findTargetPanelJS), &axes)); err != nil {
+		m.appendStepLog("Capture CoinGlass Y-axis scales", "info", "远端刻度暂不可读，本地图表沿用自动刻度")
+	} else if axes.Left != nil || axes.Right != nil {
+		payload["chart_axes"] = axes
+		leftTicks, rightTicks := 0, 0
+		if axes.Left != nil {
+			leftTicks = len(axes.Left.Ticks)
+		}
+		if axes.Right != nil {
+			rightTicks = len(axes.Right.Ticks)
+		}
+		m.appendStepLog("Capture CoinGlass Y-axis scales", "success", fmt.Sprintf("left=%d ticks right=%d ticks", leftTicks, rightTicks))
+	} else {
+		m.appendStepLog("Capture CoinGlass Y-axis scales", "info", "远端刻度暂不可读，本地图表沿用自动刻度")
+	}
 
 	return payload, meta, nil
 }
@@ -4491,6 +4605,10 @@ function fmtAmt(n){n=Number(n||0);if(!isFinite(n))return '-';if(n>=1e9)return (n
 function fmtAxisAmt(n){n=Number(n||0);if(!isFinite(n))return '-';if(n>=1e9)return Math.round(n/1e9)+'B';if(n>=1e6)return Math.round(n/1e6)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(Math.round(n));}
 function fmtAxisLimit(n){n=Number(n||0);if(!isFinite(n))return '-';if(n>=1e9)return (n/1e9).toFixed(2)+'B';if(n>=1e6)return (n/1e6).toFixed(2)+'M';if(n>=1e3)return (n/1e3).toFixed(2)+'K';return n.toFixed(2);}
 function niceAxisStep(maxValue,targetIntervals){maxValue=Number(maxValue||0);targetIntervals=Math.max(1,Number(targetIntervals||6));if(!(maxValue>0))return 1;const raw=maxValue/targetIntervals,scale=Math.pow(10,Math.floor(Math.log10(raw))),ratio=raw/scale;return (ratio<=1?1:ratio<=2?2:ratio<=2.5?2.5:ratio<=5?5:10)*scale;}
+function resolveMapAxis(remote,fallbackMax,fallbackStep){const r=remote||{},min=Number(r.min),max=Number(r.max),valid=Number.isFinite(min)&&Number.isFinite(max)&&max>min;const axisMin=valid?min:0,axisMax=valid?max:Math.max(1,Number(fallbackMax||1)),interval=Number(r.interval||fallbackStep||niceAxisStep(axisMax,6));let ticks=valid&&Array.isArray(r.ticks)?r.ticks.map(t=>({value:Number(t&&t.value),label:String(t&&t.label!=null?t.label:'')})).filter(t=>Number.isFinite(t.value)&&t.value>=axisMin&&t.value<=axisMax):[];if(!ticks.length&&interval>0){let v=valid?Math.ceil(axisMin/interval)*interval:0;for(let i=0;v<axisMax&&i<1000;i++,v+=interval)ticks.push({value:v,label:''});}ticks.sort((a,b)=>a.value-b.value);if(!valid)ticks=ticks.map(t=>({value:t.value,label:fmtAxisAmt(t.value)}));return{min:axisMin,max:axisMax,minLabel:valid?String(r.min_label||''):fmtAxisAmt(axisMin),maxLabel:valid?String(r.max_label||''):fmtAxisLimit(axisMax),interval,ticks};}
+function mapAxisY(axis,value,padT,by){const y=by-((Number(value)-axis.min)/Math.max(1e-12,axis.max-axis.min))*(by-padT);return Math.max(padT,Math.min(by,y));}
+function mapAxisHasTick(axis,value){const eps=Math.max(1,Math.abs(value))*1e-9;return(axis.ticks||[]).some(t=>Math.abs(Number(t.value)-value)<=eps);}
+function drawMapYAxis(x,axis,side,padT,by,padL,padR,W,drawGrid){const at=side==='left'?padL:W-padR;x.strokeStyle='#e5e7eb';x.beginPath();x.moveTo(at,padT);x.lineTo(at,by);x.stroke();if(drawGrid){for(const v of [axis.min,axis.max]){const y=mapAxisY(axis,v,padT,by);x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();}}const drawLabel=(value,label)=>{const y=mapAxisY(axis,value,padT,by);if(y<padT-2||y>by+2)return;x.fillStyle='#64748b';x.fillText(label||fmtAxisAmt(value),side==='left'?6:W-padR+8,y+4);};for(const tick of axis.ticks||[]){const value=Number(tick.value),y=mapAxisY(axis,value,padT,by);if(y<padT-2||y>by+2)continue;if(drawGrid){x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();}drawLabel(value,tick.label);}if(!mapAxisHasTick(axis,axis.min))drawLabel(axis.min,axis.minLabel||fmtAxisAmt(axis.min));if(!mapAxisHasTick(axis,axis.max))drawLabel(axis.max,axis.maxLabel||fmtAxisLimit(axis.max));}
 function fmtYi(n){n=Number(n||0);if(!isFinite(n))return '-';return (n/1e8).toFixed(2)+'亿';}
 function fmtPrice(n){n=Number(n||0);if(!isFinite(n))return '-';return n.toLocaleString('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1});}
 function fmtTime(ts){if(!ts)return '-';return new Date(ts).toLocaleString('zh-CN',{hour12:false});}
@@ -4635,13 +4753,12 @@ if(mapViewMin==null||mapViewMax==null||!(mapViewMax>mapViewMin)){mapViewMin=base
 [mapViewMin,mapViewMax]=clampMapView(mapViewMin,mapViewMax,baseMin,baseMax);
 const minP=mapViewMin,maxP=mapViewMax,span=Math.max(1e-6,maxP-minP);const groups=sideGroupsForClose(allGroups,close).filter(g=>g.price>=minP&&g.price<=maxP);
 if(!groups.length){mapHoverMeta={pw:pw,padL:padL,padR:padR,baseMin:baseMin,baseMax:baseMax};x.fillStyle='#64748b';x.font='14px sans-serif';x.fillText('当前缩放范围内暂无点位',20,24);return;}
-const maxV=Math.max(1,...groups.map(g=>Number(g.total||0))),leftAxisMax=Math.max(1000000,maxV*1.1),leftGridStep=Math.max(1000000,Math.ceil(leftAxisMax/6000000)*1000000);const sx=v=>padL+((v-minP)/span)*pw,sy=v=>by-(v/leftAxisMax)*ph;
-x.strokeStyle='#e5e7eb';x.font='12px sans-serif';
-for(let val=0;val<leftAxisMax;val+=leftGridStep){const y=sy(val);x.beginPath();x.moveTo(padL,y);x.lineTo(W-padR,y);x.stroke();x.fillStyle='#64748b';x.fillText(fmtAxisAmt(val),6,y+4);}x.beginPath();x.moveTo(padL,padT);x.lineTo(W-padR,padT);x.stroke();x.fillStyle='#64748b';x.fillText(fmtAxisLimit(leftAxisMax),6,padT+4);
+const maxV=Math.max(1,...groups.map(g=>Number(g.total||0))),leftAxisMax=Math.max(1000000,maxV*1.1),leftGridStep=Math.max(1000000,Math.ceil(leftAxisMax/6000000)*1000000),leftAxis=resolveMapAxis(currentMap.left_axis,leftAxisMax,leftGridStep);const sx=v=>padL+((v-minP)/span)*pw,sy=v=>mapAxisY(leftAxis,v,padT,by),barBaseY=sy(0);
+x.font='12px sans-serif';drawMapYAxis(x,leftAxis,'left',padT,by,padL,padR,W,true);
 const priceCount=new Set(groups.map(g=>String(Number(g.price||0).toFixed(4)))).size||groups.length;const barW=Math.max(2,Math.min(10,pw/Math.max(80,priceCount*1.35)));
-for(const g of groups){const px=sx(g.price);let acc=0;for(const leverage of leverageOrder){const val=Number((g.parts||{})[leverage]||0);if(!(val>0))continue;const y0=sy(acc),y1=sy(acc+val),h=Math.max(1,y0-y1),st=leverageStyle[leverage]||leverageStyle.unknown;x.fillStyle=st.fill;x.strokeStyle=st.stroke;x.fillRect(px-barW/2,y1,barW,h);x.strokeRect(px-barW/2,y1,barW,h);acc+=val;}const cum=cumulativeAmountFromClose(allGroups,g,close);const topY=sy(g.total);mapBarHoverMeta.push({x:px-barW/2-3,y:topY,w:barW+6,h:Math.max(8,by-topY),price:g.price,total:g.total,cumulative:cum,pct:close>0?((g.price-close)/close*100):0,side:g.side});}
+for(const g of groups){const px=sx(g.price);let acc=0;for(const leverage of leverageOrder){const val=Number((g.parts||{})[leverage]||0);if(!(val>0))continue;const y0=sy(acc),y1=sy(acc+val),h=Math.max(1,y0-y1),st=leverageStyle[leverage]||leverageStyle.unknown;x.fillStyle=st.fill;x.strokeStyle=st.stroke;x.fillRect(px-barW/2,y1,barW,h);x.strokeRect(px-barW/2,y1,barW,h);acc+=val;}const cum=cumulativeAmountFromClose(allGroups,g,close);const topY=sy(g.total);mapBarHoverMeta.push({x:px-barW/2-3,y:topY,w:barW+6,h:Math.max(8,barBaseY-topY),price:g.price,total:g.total,cumulative:cum,pct:close>0?((g.price-close)/close*100):0,side:g.side});}
 const cumLong=buildCumulativeSeries(groups,'long',minP,maxP),cumShort=buildCumulativeSeries(groups,'short',minP,maxP);const maxCum=Math.max(0,...(cumLong.length?cumLong.map(it=>it.total):[0]),...(cumShort.length?cumShort.map(it=>it.total):[0]));
-if(maxCum>0){const rightAxisMax=Math.max(1,maxCum*1.1),rightGridStep=niceAxisStep(rightAxisMax,6),scy=v=>by-(v/rightAxisMax)*ph;x.strokeStyle='#e5e7eb';x.beginPath();x.moveTo(W-padR,padT);x.lineTo(W-padR,by);x.stroke();x.fillStyle='#475569';x.fillText('累计',W-padR+8,padT-4);for(let val=0;val<rightAxisMax;val+=rightGridStep){const y=by-(val/rightAxisMax)*ph;x.fillStyle='#64748b';x.fillText(fmtAxisAmt(val),W-padR+8,y+4);}x.fillStyle='#64748b';x.fillText(fmtAxisLimit(rightAxisMax),W-padR+8,padT+4);drawCumulativeLine(x,cumLong,sx,scy,by,'long');drawCumulativeLine(x,cumShort,sx,scy,by,'short');}
+if(maxCum>0){const rightAxisMax=Math.max(1,maxCum*1.1),rightGridStep=niceAxisStep(rightAxisMax,6),rightAxis=resolveMapAxis(currentMap.right_axis,rightAxisMax,rightGridStep),scy=v=>mapAxisY(rightAxis,v,padT,by);x.fillStyle='#475569';x.fillText('累计',W-padR+8,padT-4);drawMapYAxis(x,rightAxis,'right',padT,by,padL,padR,W,false);drawCumulativeLine(x,cumLong,sx,scy,by,'long');drawCumulativeLine(x,cumShort,sx,scy,by,'short');}
 x.fillStyle='#64748b';for(let i=0;i<=6;i++){const p=minP+span*(i/6),px=sx(p),label=fmtPrice(p),lw=x.measureText(label).width;x.fillText(label,Math.max(padL,Math.min(px-lw/2,W-padR-lw)),H-10);}
 drawCurrentPriceMarker(x,close,sx,padT,by,W);
 const top3State=top3Visibility(currentWindowKey()),bandLabels=buildBandLabelEntries(allGroups,close,minP,maxP),bandLabelKeys=new Set(bandLabels.map(groupLabelKey)),labels=topStackLabels(groups).filter(g=>!!top3State[String(g&&g.side||'').toLowerCase()==='short'?'short':'long']);x.font='bold 12px sans-serif';
