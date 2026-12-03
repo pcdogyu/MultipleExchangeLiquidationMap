@@ -908,13 +908,7 @@ func dispatchMouseClick(ctx context.Context, x, y float64) error {
 
 func webDataSourceFindTargetPanelJS() string {
 	return `(() => {
-		const isRefreshButton = btn => {
-			if (!btn || btn.offsetParent === null) return false;
-			const svg = btn.querySelector('svg');
-			if (!svg) return false;
-			const polylines = Array.from(svg.querySelectorAll('polyline')).map(node => String(node.getAttribute('points') || '').trim());
-			return polylines.includes('1 4 1 10 7 10') && polylines.includes('23 20 23 14 17 14') && !!svg.querySelector('path');
-		};
+		const isExchangeMap = text => /exchange\s+liquidation\s+map|交易所.{0,12}(清算|爆仓).{0,8}(地图|图)/i.test(String(text || '').replace(/\s+/g, ' '));
 		const isPeriodRoot = root => {
 			if (!root) return false;
 			const btn = root.querySelector('button[role="combobox"]');
@@ -930,10 +924,9 @@ func webDataSourceFindTargetPanelJS() string {
 			for (let depth = 0; depth < 12 && container; depth++) {
 				const periodRoots = Array.from(container.querySelectorAll('div.MuiSelect-root')).filter(isPeriodRoot);
 				const chartRoot = container.querySelector('.echarts-for-react');
-				const hasRefresh = Array.from(container.querySelectorAll('button')).some(isRefreshButton);
 				const chartCount = container.querySelectorAll('.echarts-for-react').length;
 				const panelText = String(container.innerText || container.textContent || '').replace(/\s+/g, ' ');
-				if (periodRoots.length === 1 && chartRoot && chartCount === 1 && hasRefresh && panelText.includes('ETH Exchange Liquidation Map')) {
+				if (periodRoots.length === 1 && chartRoot && chartCount === 1 && isExchangeMap(panelText)) {
 					return container;
 				}
 				container = container.parentElement;
@@ -3274,17 +3267,9 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 			var panelInfo struct {
 				InputValue  string `json:"inputValue"`
 				PeriodValue string `json:"periodValue"`
-				HasRefresh  bool   `json:"hasRefresh"`
 				HasChart    bool   `json:"hasChart"`
 			}
 			err = chromedp.Run(session.taskCtx, chromedp.Evaluate(`(() => {
-				const isRefreshButton = btn => {
-					if (!btn || btn.offsetParent === null) return false;
-					const svg = btn.querySelector('svg');
-					if (!svg) return false;
-					const polylines = Array.from(svg.querySelectorAll('polyline')).map(node => String(node.getAttribute('points') || '').trim());
-					return polylines.includes('1 4 1 10 7 10') && polylines.includes('23 20 23 14 17 14') && !!svg.querySelector('path');
-				};
 				const panel = `+findTargetPanelJS+`;
 				const input = panel ? panel.querySelector('input.MuiAutocomplete-input[role="combobox"]') : null;
 				const periodRoot = `+findPeriodRootJS+`;
@@ -3292,12 +3277,11 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 				return {
 					inputValue: input ? String(input.value || '').trim() : '',
 					periodValue: hidden ? String(hidden.value || hidden.getAttribute('value') || '').trim() : '',
-					hasRefresh: !!(panel && Array.from(panel.querySelectorAll('button')).some(isRefreshButton)),
 					hasChart: !!(panel && panel.querySelector('.echarts-for-react'))
 				};
 			})()`, &panelInfo))
-			if err == nil && strings.TrimSpace(panelInfo.InputValue) != "" && panelInfo.PeriodValue != "" && panelInfo.HasRefresh && panelInfo.HasChart {
-				return fmt.Sprintf("symbol=%q period=%q chart=%t refresh=%t", panelInfo.InputValue, panelInfo.PeriodValue, panelInfo.HasChart, panelInfo.HasRefresh), nil
+			if err == nil && strings.TrimSpace(panelInfo.InputValue) != "" && panelInfo.PeriodValue != "" && panelInfo.HasChart {
+				return fmt.Sprintf("symbol=%q period=%q chart=%t", panelInfo.InputValue, panelInfo.PeriodValue, panelInfo.HasChart), nil
 			}
 			if time.Now().After(deadline) {
 				break
