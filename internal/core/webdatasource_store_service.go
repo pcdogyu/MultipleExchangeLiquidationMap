@@ -95,6 +95,7 @@ func (m *WebDataSourceManager) loadSettings() WebDataSourceSettings {
 	}
 	return WebDataSourceSettings{
 		Enabled:            m.getSettingBool("enabled", true),
+		Symbol:             normalizeWebDataSourceSymbol(m.getSetting("symbol")),
 		IntervalMin:        intervalMin,
 		TimeoutSec:         timeoutSec,
 		ChromePath:         normalizeQuotedInput(m.getSetting("chrome_path")),
@@ -139,6 +140,7 @@ func (m *WebDataSourceManager) loadStatus() WebDataSourceStatus {
 	return WebDataSourceStatus{
 		Enabled:       cfg.Enabled,
 		Running:       running,
+		Symbol:        cfg.Symbol,
 		IntervalMin:   cfg.IntervalMin,
 		TimeoutSec:    cfg.TimeoutSec,
 		ChromePath:    cfg.ChromePath,
@@ -172,7 +174,11 @@ func (m *WebDataSourceManager) currentRunningWindowDays() (int, bool) {
 	return days, true
 }
 
-func (m *WebDataSourceManager) loadLatestMap(window string) WebDataSourceMapResponse {
+func (m *WebDataSourceManager) loadLatestMap(window string, symbols ...string) WebDataSourceMapResponse {
+	symbol := "ETH"
+	if len(symbols) > 0 && strings.TrimSpace(symbols[0]) != "" {
+		symbol = normalizeWebDataSourceSymbol(symbols[0])
+	}
 	windowDays := map[string]int{"1d": 1, "7d": 7, "30d": 30}[window]
 	if windowDays == 0 {
 		windowDays = 30
@@ -184,17 +190,17 @@ func (m *WebDataSourceManager) loadLatestMap(window string) WebDataSourceMapResp
 	)
 	err := m.app.db.QueryRow(`SELECT id, symbol, window_days, captured_at, range_low, range_high, payload_json
 		FROM webdatasource_snapshots
-		WHERE symbol='ETH' AND window_days=?
+		WHERE symbol=? AND window_days=?
 			AND EXISTS (SELECT 1 FROM webdatasource_points WHERE snapshot_id=webdatasource_snapshots.id LIMIT 1)
-		ORDER BY captured_at DESC LIMIT 1`, windowDays).
+		ORDER BY captured_at DESC LIMIT 1`, symbol, windowDays).
 		Scan(&snap.ID, &snap.Symbol, &snap.WindowDays, &snap.CapturedAt, &snap.RangeLow, &snap.RangeHigh, &payloadRaw)
 	if err != nil {
 		status := m.loadStatus()
-		return WebDataSourceMapResponse{HasData: false, Window: window, LastError: status.LastError}
+		return WebDataSourceMapResponse{HasData: false, Window: window, Symbol: symbol, LastError: status.LastError}
 	}
 	rows, err := m.app.db.Query(`SELECT exchange, side, leverage, price, liq_value FROM webdatasource_points WHERE snapshot_id=?`, snap.ID)
 	if err != nil {
-		return WebDataSourceMapResponse{HasData: false, Window: window, LastError: err.Error()}
+		return WebDataSourceMapResponse{HasData: false, Window: window, Symbol: symbol, LastError: err.Error()}
 	}
 	defer rows.Close()
 	points := make([]WebDataSourcePoint, 0, 512)
@@ -283,6 +289,7 @@ func (m *WebDataSourceManager) loadLatestMap(window string) WebDataSourceMapResp
 	return WebDataSourceMapResponse{
 		HasData:       true,
 		Window:        window,
+		Symbol:        symbol,
 		StackBy:       stackBy,
 		GeneratedAt:   snap.CapturedAt,
 		CurrentPrice:  currentPrice,

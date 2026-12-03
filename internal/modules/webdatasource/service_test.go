@@ -35,7 +35,11 @@ func (stubServices) UpdateWebDataSourceSettings(enabled *bool, intervalMin, time
 	return liqmap.WebDataSourceStatus{}
 }
 
-func (stubServices) WebDataSourceMap(window string) liqmap.WebDataSourceMapResponse {
+func (stubServices) UpdateWebDataSourceSymbol(symbol string) liqmap.WebDataSourceStatus {
+	return liqmap.WebDataSourceStatus{Symbol: symbol}
+}
+
+func (stubServices) WebDataSourceMap(window string, symbols ...string) liqmap.WebDataSourceMapResponse {
 	return liqmap.WebDataSourceMapResponse{}
 }
 

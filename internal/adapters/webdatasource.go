@@ -37,6 +37,10 @@ func (s *webDataSourceModuleAdapter) UpdateWebDataSourceSettings(enabled *bool, 
 	return s.app.UpdateWebDataSourceSettings(enabled, intervalMin, timeoutSec, chromePath, profileDir)
 }
 
-func (s *webDataSourceModuleAdapter) WebDataSourceMap(window string) liqmap.WebDataSourceMapResponse {
-	return s.app.WebDataSourceMap(window)
+func (s *webDataSourceModuleAdapter) UpdateWebDataSourceSymbol(symbol string) liqmap.WebDataSourceStatus {
+	return s.app.UpdateWebDataSourceSymbol(symbol)
+}
+
+func (s *webDataSourceModuleAdapter) WebDataSourceMap(window string, symbols ...string) liqmap.WebDataSourceMapResponse {
+	return s.app.WebDataSourceMap(window, symbols...)
 }

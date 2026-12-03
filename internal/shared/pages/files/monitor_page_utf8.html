@@ -791,7 +791,7 @@ async function load(opts){
     updateMonitorLoadState({pending:false,done:true,days:currentDays,error:'',heatReady:heatReady,seq:seq,generatedAt:Number(d.generated_at||0)});
     const webWindow=windowKeyForDays(currentDays);
     const mapPromise=fetchMonitorJSON('/api/model/liquidation-map?'+queryDays+'&bucket_min='+bucket+'&price_step='+step+'&price_range='+range,12000).catch(function(){return null;});
-    const webPromise=webWindow?fetchMonitorJSON('/api/webdatasource/map?window='+encodeURIComponent(webWindow),12000).catch(function(){return null;}):Promise.resolve(null);
+    const webPromise=webWindow?fetchMonitorJSON('/api/webdatasource/map?window='+encodeURIComponent(webWindow)+'&symbol=ETH',12000).catch(function(){return null;}):Promise.resolve(null);
     Promise.all([mapPromise,webPromise]).then(function(results){
       if(seq!==monitorLoadSeq) return;
       monitorLiqMapData=results[0];

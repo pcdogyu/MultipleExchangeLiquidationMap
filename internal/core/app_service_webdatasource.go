@@ -46,8 +46,13 @@ func (a *App) UpdateWebDataSourceSettings(enabled *bool, intervalMin, timeoutSec
 	return a.webds.loadStatus()
 }
 
-func (a *App) WebDataSourceMap(window string) WebDataSourceMapResponse {
-	return a.webds.loadLatestMap(window)
+func (a *App) UpdateWebDataSourceSymbol(symbol string) WebDataSourceStatus {
+	_ = a.webds.setSetting("symbol", normalizeWebDataSourceSymbol(symbol))
+	return a.webds.loadStatus()
+}
+
+func (a *App) WebDataSourceMap(window string, symbols ...string) WebDataSourceMapResponse {
+	return a.webds.loadLatestMap(window, symbols...)
 }
 
 func normalizePathInput(raw string, makeAbs bool) string {

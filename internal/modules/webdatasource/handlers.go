@@ -106,5 +106,32 @@ func (s *service) handleMap(w http.ResponseWriter, r *http.Request) {
 	if window == "" {
 		window = "30d"
 	}
-	httpx.WriteJSON(w, http.StatusOK, s.core.WebDataSourceMap(window))
+	symbol := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("symbol")))
+	if symbol == "" {
+		symbol = s.core.WebDataSourceStatus().Symbol
+	}
+	if symbol == "" {
+		symbol = "ETH"
+	}
+	httpx.WriteJSON(w, http.StatusOK, s.core.WebDataSourceMap(window, symbol))
+}
+
+func (s *service) handleSymbol(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		httpx.MethodNotAllowed(w)
+		return
+	}
+	var req struct {
+		Symbol string `json:"symbol"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	symbol := strings.ToUpper(strings.TrimSpace(req.Symbol))
+	if symbol != "BTC" && symbol != "BTCUSDT" && symbol != "ETH" && symbol != "ETHUSDT" {
+		http.Error(w, "symbol must be BTC or ETH", http.StatusBadRequest)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, s.core.UpdateWebDataSourceSymbol(symbol))
 }

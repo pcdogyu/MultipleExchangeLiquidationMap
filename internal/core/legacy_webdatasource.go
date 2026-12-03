@@ -49,6 +49,7 @@ type WebDataSourceManager struct {
 type webDataSourceRunOptions struct {
 	background bool
 	source     string
+	symbol     string
 }
 
 type webDataSourceLoginState struct {
@@ -74,6 +75,7 @@ func (opts webDataSourceRunOptions) modeLabel() string {
 
 type WebDataSourceSettings struct {
 	Enabled            bool   `json:"enabled"`
+	Symbol             string `json:"symbol"`
 	IntervalMin        int    `json:"interval_min"`
 	TimeoutSec         int    `json:"timeout_sec"`
 	ChromePath         string `json:"chrome_path"`
@@ -99,6 +101,7 @@ type WebDataSourceRunRow struct {
 type WebDataSourceStatus struct {
 	Enabled       bool                   `json:"enabled"`
 	Running       bool                   `json:"running"`
+	Symbol        string                 `json:"symbol"`
 	IntervalMin   int                    `json:"interval_min"`
 	TimeoutSec    int                    `json:"timeout_sec"`
 	ChromePath    string                 `json:"chrome_path"`
@@ -164,6 +167,7 @@ type WebDataSourceSnapshotMeta struct {
 type WebDataSourceMapResponse struct {
 	HasData       bool                       `json:"has_data"`
 	Window        string                     `json:"window"`
+	Symbol        string                     `json:"symbol"`
 	StackBy       string                     `json:"stack_by,omitempty"`
 	GeneratedAt   int64                      `json:"generated_at"`
 	CurrentPrice  float64                    `json:"current_price"`
@@ -242,7 +246,7 @@ func (m *WebDataSourceManager) start(ctx context.Context) {
 	}()
 }
 
-func (m *WebDataSourceManager) saveCapturedPayload(windowDays, attempt int, payload map[string]any, meta capturedPayloadMeta) error {
+func (m *WebDataSourceManager) saveCapturedPayload(symbol string, windowDays, attempt int, payload map[string]any, meta capturedPayloadMeta) error {
 	if len(payload) == 0 {
 		return nil
 	}
@@ -257,7 +261,7 @@ func (m *WebDataSourceManager) saveCapturedPayload(windowDays, attempt int, payl
 	if source == "" {
 		source = "unknown"
 	}
-	name := fmt.Sprintf("%s_%dd_attempt%d_%s_payload.json", time.Now().Format("20060102_150405"), windowDays, attempt, source)
+	name := fmt.Sprintf("%s_%s_%dd_attempt%d_%s_payload.json", time.Now().Format("20060102_150405"), strings.ToLower(normalizeWebDataSourceSymbol(symbol)), windowDays, attempt, source)
 	return os.WriteFile(filepath.Join(webDataSourcePayloadDir, name), raw, 0o644)
 }
 
@@ -306,6 +310,7 @@ func (m *WebDataSourceManager) runTelegramCommand(parent context.Context, window
 	return m.runAfterStartWithOptions(parent, windowDays, webDataSourceRunOptions{
 		background: true,
 		source:     "telegram-command",
+		symbol:     "ETH",
 	})
 }
 
@@ -397,18 +402,19 @@ func (m *WebDataSourceManager) updateRun(id int64, status, errMsg string, record
 	return err
 }
 
-func (m *WebDataSourceManager) insertSnapshot(windowDays int, rangeLow, rangeHigh float64, payload map[string]any) (int64, error) {
+func (m *WebDataSourceManager) insertSnapshot(symbol string, windowDays int, rangeLow, rangeHigh float64, payload map[string]any) (int64, error) {
 	now := time.Now().UnixMilli()
 	raw, _ := json.Marshal(payload)
 	id, err := m.app.db.InsertID(`INSERT INTO webdatasource_snapshots(symbol, window_days, captured_at, range_low, range_high, payload_json) VALUES(?, ?, ?, ?, ?, ?)`,
-		"ETH", windowDays, now, rangeLow, rangeHigh, string(raw))
+		normalizeWebDataSourceSymbol(symbol), windowDays, now, rangeLow, rangeHigh, string(raw))
 	if err != nil {
 		return 0, err
 	}
 	return id, nil
 }
 
-func (m *WebDataSourceManager) insertPoints(snapshotID int64, windowDays int, points []WebDataSourcePoint) error {
+func (m *WebDataSourceManager) insertPoints(symbol string, snapshotID int64, windowDays int, points []WebDataSourcePoint) error {
+	symbol = normalizeWebDataSourceSymbol(symbol)
 	return dbplatform.WithBusyRetry(func() error {
 		tx, err := m.app.db.Begin()
 		if err != nil {
@@ -422,7 +428,7 @@ func (m *WebDataSourceManager) insertPoints(snapshotID int64, windowDays int, po
 		defer stmt.Close()
 		now := time.Now().UnixMilli()
 		for _, pt := range points {
-			if _, err := stmt.Exec(snapshotID, "ETH", windowDays, pt.Side, pt.Exchange, pt.Leverage, pt.Price, pt.LiqValue, now); err != nil {
+			if _, err := stmt.Exec(snapshotID, symbol, windowDays, pt.Side, pt.Exchange, pt.Leverage, pt.Price, pt.LiqValue, now); err != nil {
 				return err
 			}
 		}
@@ -442,6 +448,11 @@ func (m *WebDataSourceManager) runOnce(ctx context.Context, windowDays *int, opt
 		windows = []int{*windowDays}
 	}
 	cfg := m.loadSettings()
+	symbol := normalizeWebDataSourceSymbol(opts.symbol)
+	if strings.TrimSpace(opts.symbol) == "" {
+		symbol = normalizeWebDataSourceSymbol(cfg.Symbol)
+	}
+	opts.symbol = symbol
 	chromePath := strings.TrimSpace(cfg.ChromePath)
 	if chromePath == "" {
 		chromePath = detectChromePath()
@@ -464,7 +475,7 @@ func (m *WebDataSourceManager) runOnce(ctx context.Context, windowDays *int, opt
 	if source == "" {
 		source = "webdatasource"
 	}
-	m.appendStepLog("Start capture task", "info", fmt.Sprintf("windows=%v | mode=%s | source=%s", windows, opts.modeLabel(), source))
+	m.appendStepLog("Start capture task", "info", fmt.Sprintf("symbol=%s | windows=%v | mode=%s | source=%s", symbol, windows, opts.modeLabel(), source))
 	stopProgressLogger := m.startProgressLogger(ctx, progress)
 	defer stopProgressLogger()
 
@@ -509,15 +520,16 @@ func (m *WebDataSourceManager) runOnce(ctx context.Context, windowDays *int, opt
 				}
 				if len(points) == 0 {
 					err = errors.New("coinglass payload parsed 0 points")
-				} else if rangeErr := validateWebDataSourceETHPayloadRange(rangeLow, rangeHigh); rangeErr != nil {
+				} else if rangeErr := validateWebDataSourcePayloadRange(symbol, rangeLow, rangeHigh); rangeErr != nil {
 					err = rangeErr
 				} else {
-					snapshotID, snapErr := m.insertSnapshot(days, rangeLow, rangeHigh, payload)
+					payload["symbol"] = symbol
+					snapshotID, snapErr := m.insertSnapshot(symbol, days, rangeLow, rangeHigh, payload)
 					if snapErr != nil {
 						err = snapErr
-					} else if pointErr := m.insertPoints(snapshotID, days, points); pointErr != nil {
+					} else if pointErr := m.insertPoints(symbol, snapshotID, days, points); pointErr != nil {
 						err = pointErr
-					} else if payloadErr := m.saveCapturedPayload(days, attempt, payload, currentMeta); payloadErr != nil {
+					} else if payloadErr := m.saveCapturedPayload(symbol, days, attempt, payload, currentMeta); payloadErr != nil {
 						err = payloadErr
 					} else {
 						meta = currentMeta
@@ -551,8 +563,10 @@ func (m *WebDataSourceManager) runOnce(ctx context.Context, windowDays *int, opt
 	progress.setAction("Capture completed")
 	m.appendStepLog("Capture finished", "success", fmt.Sprintf("records=%d", totalRecords))
 	m.finishRunState("success", "", totalRecords)
-	m.triggerAnalysisBacktestAfterWebDataSourceCapture()
-	m.triggerTelegramAfterWebDataSourceCapture()
+	if symbol == "ETH" {
+		m.triggerAnalysisBacktestAfterWebDataSourceCapture()
+		m.triggerTelegramAfterWebDataSourceCapture()
+	}
 	return nil
 }
 
@@ -948,40 +962,59 @@ func webDataSourceFindPeriodRootJS(findTargetPanelJS string) string {
 	})()`
 }
 
-func isCoinglassETHSymbolValue(raw string) bool {
+func normalizeWebDataSourceSymbol(raw string) string {
+	symbol := strings.ToUpper(strings.TrimSpace(raw))
+	switch symbol {
+	case "BTC", "BTCUSDT":
+		return "BTC"
+	case "ETH", "ETHUSDT", "":
+		return "ETH"
+	default:
+		return "ETH"
+	}
+}
+
+func isCoinglassSymbolValue(raw, targetSymbol string) bool {
+	targetSymbol = normalizeWebDataSourceSymbol(targetSymbol)
 	value := strings.ToUpper(strings.TrimSpace(raw))
 	if value == "" {
 		return false
 	}
-	if value == "ETH" || value == "ETHUSDT" {
+	if value == targetSymbol || value == targetSymbol+"USDT" {
 		return true
 	}
-	hasETH := false
 	tokens := strings.FieldsFunc(value, func(r rune) bool {
 		return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '/' || r == '-')
 	})
 	for _, token := range tokens {
-		token = strings.TrimSpace(token)
-		compact := strings.NewReplacer("/", "", "-", "").Replace(token)
-		if token == "BTC" || compact == "BTCUSDT" {
-			return false
-		}
-		if token == "ETH" || compact == "ETHUSDT" {
-			hasETH = true
+		compact := strings.NewReplacer("/", "", "-", "").Replace(strings.TrimSpace(token))
+		if token == targetSymbol || compact == targetSymbol+"USDT" {
+			return true
 		}
 	}
-	return hasETH
+	return false
 }
 
-func validateWebDataSourceETHPayloadRange(rangeLow, rangeHigh float64) error {
-	const maxExpectedETHUSDTPrice = 20000.0
+func isCoinglassETHSymbolValue(raw string) bool {
+	return isCoinglassSymbolValue(raw, "ETH")
+}
+
+func validateWebDataSourcePayloadRange(symbol string, rangeLow, rangeHigh float64) error {
+	limit := 20000.0
+	if normalizeWebDataSourceSymbol(symbol) == "BTC" {
+		limit = 250000.0
+	}
 	if rangeLow <= 0 || rangeHigh <= 0 {
 		return nil
 	}
-	if rangeLow > maxExpectedETHUSDTPrice || rangeHigh > maxExpectedETHUSDTPrice {
-		return fmt.Errorf("coinglass payload price range looks non-ETH: [%.2f, %.2f]", rangeLow, rangeHigh)
+	if rangeLow > limit || rangeHigh > limit {
+		return fmt.Errorf("coinglass %s payload price range exceeds %.0f: [%.2f, %.2f]", normalizeWebDataSourceSymbol(symbol), limit, rangeLow, rangeHigh)
 	}
 	return nil
+}
+
+func validateWebDataSourceETHPayloadRange(rangeLow, rangeHigh float64) error {
+	return validateWebDataSourcePayloadRange("ETH", rangeLow, rangeHigh)
 }
 
 func webDataSourceExtractChartPayloadJS(findTargetPanelJS string) string {
@@ -3215,6 +3248,8 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 */
 
 func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePath, profileDir string, progress *webDataSourceProgress, runOpts webDataSourceRunOptions) (*webDataSourceSession, error) {
+	symbol := normalizeWebDataSourceSymbol(runOpts.symbol)
+	targetSymbolJS := strconv.Quote(symbol)
 	if err := os.MkdirAll(profileDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -3380,7 +3415,7 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 		return nil, err
 	}
 
-	if err := m.runLoggedStep(session.taskCtx, progress, "Select ETH", func() (string, error) {
+	if err := m.runLoggedStep(session.taskCtx, progress, fmt.Sprintf("Select %s", symbol), func() (string, error) {
 		var inputReady bool
 		err := chromedp.Run(session.taskCtx, chromedp.Evaluate(`(() => {
 				const panel = `+findTargetPanelJS+`;
@@ -3413,9 +3448,9 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 				else input.value = '';
 				input.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'deleteContentBackward', data:null}));
 				input.dispatchEvent(new Event('change', {bubbles:true}));
-				if (setter) setter.call(input, 'ETH');
-				else input.value = 'ETH';
-				input.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:'ETH'}));
+				if (setter) setter.call(input, `+targetSymbolJS+`);
+				else input.value = `+targetSymbolJS+`;
+				input.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:`+targetSymbolJS+`}));
 				input.dispatchEvent(new Event('change', {bubbles:true}));
 				input.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', code:'ArrowDown', bubbles:true}));
 				input.dispatchEvent(new KeyboardEvent('keyup', {key:'ArrowDown', code:'ArrowDown', bubbles:true}));
@@ -3451,17 +3486,19 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 				const compact = s => norm(s).replace(/[^A-Z0-9]/g, '');
 				const tokens = s => norm(s).split(/[^A-Z0-9/-]+/).filter(Boolean);
 				const hasSymbol = (s, base) => tokens(s).some(token => token === base || token.replace(/[/-]/g, '') === base + 'USDT');
-				const isETH = s => {
+				const targetSymbol = `+targetSymbolJS+`;
+				const targetPair = targetSymbol + 'USDT';
+				const isTarget = s => {
 					const up = norm(s);
-					return !!up && (up === 'ETH' || compact(s) === 'ETHUSDT' || hasSymbol(s, 'ETH'));
+					return !!up && (up === targetSymbol || compact(s) === targetPair || hasSymbol(s, targetSymbol));
 				};
 				const score = s => {
 					const up = norm(s);
 					const cmp = compact(s);
-					if (!isETH(s) || up === 'BTC' || cmp === 'BTCUSDT' || hasSymbol(s, 'BTC')) return 0;
-					if (cmp === 'ETHUSDT' || tokens(s).some(token => token.replace(/[/-]/g, '') === 'ETHUSDT')) return 4;
-					if (up === 'ETH') return 3;
-					if (cmp.includes('ETHUSDT')) return 2;
+					if (!isTarget(s)) return 0;
+					if (cmp === targetPair || tokens(s).some(token => token.replace(/[/-]/g, '') === targetPair)) return 4;
+					if (up === targetSymbol) return 3;
+					if (cmp.includes(targetPair)) return 2;
 					return 1;
 				};
 				const collectVisible = () => {
@@ -3520,11 +3557,11 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 			if err != nil {
 				return "", err
 			}
-			if isCoinglassETHSymbolValue(picked.PickedText) {
+			if isCoinglassSymbolValue(picked.PickedText, symbol) {
 				selectedTarget = true
 			}
 			currentValue := strings.TrimSpace(picked.InputValue)
-			if isCoinglassETHSymbolValue(currentValue) && (selectedTarget || !strings.EqualFold(currentValue, "ETH")) {
+			if isCoinglassSymbolValue(currentValue, symbol) && (selectedTarget || !strings.EqualFold(currentValue, symbol)) {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -3536,7 +3573,7 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 		}
 		finalValue := strings.TrimSpace(picked.InputValue)
 		verifyDeadline := time.Now().Add(4 * time.Second)
-		for !(isCoinglassETHSymbolValue(finalValue) && (selectedTarget || !strings.EqualFold(finalValue, "ETH"))) && time.Now().Before(verifyDeadline) {
+		for !(isCoinglassSymbolValue(finalValue, symbol) && (selectedTarget || !strings.EqualFold(finalValue, symbol))) && time.Now().Before(verifyDeadline) {
 			if err := sleepWithContext(session.taskCtx, 200*time.Millisecond); err != nil {
 				return "", err
 			}
@@ -3549,12 +3586,12 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 				return "", err
 			}
 		}
-		if !(isCoinglassETHSymbolValue(finalValue) && (selectedTarget || !strings.EqualFold(finalValue, "ETH"))) {
+		if !(isCoinglassSymbolValue(finalValue, symbol) && (selectedTarget || !strings.EqualFold(finalValue, symbol))) {
 			detail := strings.TrimSpace(picked.Debug)
 			if detail == "" {
 				detail = fmt.Sprintf("visibleOptions=%d", picked.VisibleOptions)
 			}
-			return "", fmt.Errorf("coinglass selected unexpected symbol %q | %s", finalValue, detail)
+			return "", fmt.Errorf("coinglass selected unexpected %s symbol %q | %s", symbol, finalValue, detail)
 		}
 		return fmt.Sprintf("picked=%q current=%q", picked.PickedText, finalValue), nil
 	}); err != nil {
@@ -3562,7 +3599,7 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 		return nil, err
 	}
 
-	if err := m.runLoggedStep(session.taskCtx, progress, "Verify ETH liquidation chart", func() (string, error) {
+	if err := m.runLoggedStep(session.taskCtx, progress, fmt.Sprintf("Verify %s liquidation chart", symbol), func() (string, error) {
 		var chartInfo struct {
 			InputValue  string `json:"inputValue"`
 			PeriodValue string `json:"periodValue"`
@@ -3583,8 +3620,8 @@ func (m *WebDataSourceManager) newCaptureSessionV4(ctx context.Context, chromePa
 		if err != nil {
 			return "", err
 		}
-		if !isCoinglassETHSymbolValue(chartInfo.InputValue) || strings.TrimSpace(chartInfo.PeriodValue) == "" || strings.TrimSpace(chartInfo.ChartClass) == "" {
-			return "", errors.New("coinglass ETH chart panel not ready")
+		if !isCoinglassSymbolValue(chartInfo.InputValue, symbol) || strings.TrimSpace(chartInfo.PeriodValue) == "" || strings.TrimSpace(chartInfo.ChartClass) == "" {
+			return "", fmt.Errorf("coinglass %s chart panel not ready", symbol)
 		}
 		return fmt.Sprintf("symbol=%q period=%q chart=%q", chartInfo.InputValue, chartInfo.PeriodValue, chartInfo.ChartClass), nil
 	}); err != nil {
@@ -4007,9 +4044,10 @@ func (m *WebDataSourceManager) captureWindowV2(session *webDataSourceSession, pr
 	}
 	var axes WebDataSourceChartAxes
 	if err := chromedp.Run(session.taskCtx, chromedp.Evaluate(webDataSourceExtractChartAxesJS(findTargetPanelJS), &axes)); err != nil {
-		m.appendStepLog("Capture CoinGlass Y-axis scales", "info", "远端刻度暂不可读，本地图表沿用自动刻度")
-	} else if axes.Left != nil || axes.Right != nil {
-		payload["chart_axes"] = axes
+		m.appendStepLog("Capture CoinGlass Y-axis scales", "failed", err.Error())
+		return nil, meta, fmt.Errorf("read CoinGlass left/right Y-axis scales: %w", err)
+	}
+	if axes.Left == nil || axes.Right == nil || len(axes.Left.Ticks) == 0 || len(axes.Right.Ticks) == 0 {
 		leftTicks, rightTicks := 0, 0
 		if axes.Left != nil {
 			leftTicks = len(axes.Left.Ticks)
@@ -4017,10 +4055,12 @@ func (m *WebDataSourceManager) captureWindowV2(session *webDataSourceSession, pr
 		if axes.Right != nil {
 			rightTicks = len(axes.Right.Ticks)
 		}
-		m.appendStepLog("Capture CoinGlass Y-axis scales", "success", fmt.Sprintf("left=%d ticks right=%d ticks", leftTicks, rightTicks))
-	} else {
-		m.appendStepLog("Capture CoinGlass Y-axis scales", "info", "远端刻度暂不可读，本地图表沿用自动刻度")
+		detail := fmt.Sprintf("left=%d ticks right=%d ticks", leftTicks, rightTicks)
+		m.appendStepLog("Capture CoinGlass Y-axis scales", "failed", detail)
+		return nil, meta, fmt.Errorf("CoinGlass left/right Y-axis ticks unavailable: %s", detail)
 	}
+	payload["chart_axes"] = axes
+	m.appendStepLog("Capture CoinGlass Y-axis scales", "success", fmt.Sprintf("left=%d ticks right=%d ticks", len(axes.Left.Ticks), len(axes.Right.Ticks)))
 	payload["stack_by"] = "exchange"
 
 	return payload, meta, nil
@@ -4942,6 +4982,7 @@ let localStepLogs=[];
 function fmtLogClock(ts){if(!ts)return '--:--:--';return new Date(ts).toLocaleTimeString('zh-CN',{hour12:false});}
 function logLabel(result){if(result==='success')return '成功';if(result==='failed')return '失败';return '进行中';}
 function mergeStepLogs(serverLogs){const seen=new Set();const out=[];for(const it of [...localStepLogs,...(serverLogs||[])]){const key=[it.ts,it.step,it.result,it.detail].join('|');if(seen.has(key))continue;seen.add(key);out.push(it);}return out;}
+(function addWebDataSourceSymbolPicker(){const top=document.querySelector('#chartToolbar .chart-toolbar-top');if(!top)return;const label=document.createElement('label');label.textContent='币种';label.style.cssText='display:flex;align-items:center;gap:6px;margin-right:8px;font-size:13px';const select=document.createElement('select');select.id='webDataSourceSymbol';select.setAttribute('aria-label','清算地图币种');select.innerHTML='<option value="ETH">ETH</option><option value="BTC">BTC</option>';select.style.cssText='padding:6px 10px;border:1px solid var(--line,#cbd5e1);border-radius:8px;background:var(--panel-bg,#fff);color:var(--text,#0f172a)';label.appendChild(select);const windows=top.querySelector('.window-switch');top.insertBefore(label,windows||top.firstChild);const title=document.querySelector('.chart-head-main strong');const setTitle=symbol=>{if(title)title.textContent=symbol+' 页面数据源清算地图';};fetch('/api/webdatasource/status').then(r=>r.json()).then(d=>{if(d&&['ETH','BTC'].includes(String(d.symbol||'').toUpperCase()))select.value=String(d.symbol).toUpperCase();setTitle(select.value);}).catch(()=>{});select.addEventListener('change',async()=>{const symbol=select.value;setTitle(symbol);const msg=document.getElementById('saveMsg');if(msg)msg.textContent='正在切换 '+symbol+' 数据源...';const r=await fetch('/api/webdatasource/symbol',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})});if(!r.ok){if(msg)msg.textContent='币种切换失败: '+await r.text();return;}if(msg)msg.textContent='已切换到 '+symbol+'，点击“立即抓取”更新数据';currentMap=null;resetMapView();loadMap();});})();
 function renderStepLogs(serverLogs,currentAction){const box=document.getElementById('stepLog');if(!box)return;const logs=mergeStepLogs(serverLogs);if(!logs.length){box.textContent=currentAction?('当前步骤: '+currentAction):'等待抓取日志...';return;}box.textContent=logs.map(it=>'['+fmtLogClock(it.ts)+'] ['+logLabel(it.result)+'] '+String(it.step||'-')+(it.detail?(' | '+String(it.detail)):'')).join('\n')+(currentAction?('\n['+fmtLogClock(Date.now())+'] [进行中] 当前步骤 | '+currentAction):'');box.scrollTop=box.scrollHeight;}
 function cleanPathValue(v){let s=String(v||'').trim();for(let i=0;i<3;i++){s=s.replace(/\\"/g,'"').trim();if(s.length>=2&&((s[0]==='"'&&s[s.length-1]==='"')||(s[0]==="'"&&s[s.length-1]==="'"))){s=s.slice(1,-1).trim();continue;}break;}return s;}
 function cleanPathInput(id){const el=document.getElementById(id);if(!el)return '';const v=cleanPathValue(el.value);el.value=v;return v;}

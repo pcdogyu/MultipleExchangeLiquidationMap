@@ -9,7 +9,8 @@ type Services interface {
 	TriggerWebDataSourceRun(windowDays *int) (bool, error)
 	ListRecentWebDataSourceRuns(limit int) []liqmap.WebDataSourceRunRow
 	UpdateWebDataSourceSettings(enabled *bool, intervalMin, timeoutSec int, chromePath, profileDir string) liqmap.WebDataSourceStatus
-	WebDataSourceMap(window string) liqmap.WebDataSourceMapResponse
+	UpdateWebDataSourceSymbol(symbol string) liqmap.WebDataSourceStatus
+	WebDataSourceMap(window string, symbols ...string) liqmap.WebDataSourceMapResponse
 }
 
 type service struct {

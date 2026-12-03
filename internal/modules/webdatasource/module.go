@@ -11,4 +11,5 @@ func Mount(mux *http.ServeMux, core Services) {
 	mux.HandleFunc("/api/webdatasource/map", svc.handleMap)
 	mux.HandleFunc("/api/webdatasource/runs", svc.handleRuns)
 	mux.HandleFunc("/api/webdatasource/settings", svc.handleSettings)
+	mux.HandleFunc("/api/webdatasource/symbol", svc.handleSymbol)
 }
