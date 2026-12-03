@@ -25,12 +25,14 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui
 table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:center}thead th{background:#5d7291;color:#fff;font-size:13px}
 .heat-report-table{table-layout:fixed;font-weight:800;color:#34445a;font-size:16px}.heat-report-table th,.heat-report-table td{border:1px solid #f4f6f8;padding:8px 6px;font-weight:800}.heat-report-table .title th{background:#394c66;color:#fff;font-size:20px;padding:12px 6px}.heat-report-table .spot th{background:#394c66;color:#fff;text-align:left;padding-left:46px;font-size:18px}.heat-report-table .spot .price{text-align:left;padding-left:36px}.heat-report-table .group th{background:#d8dde5;color:#34445a;font-size:16px}.heat-report-table .group .down{background:#f3e9c3;color:#c96f34}.heat-report-table .sub th{background:#d8dde5;color:#34445a;font-size:16px}.heat-report-table .sub .down{background:#f5edc8;color:#c96f34}.heat-report-table tbody tr{background:#eeeeee}.heat-report-table tbody tr.alt{background:#e0e0e0}.heat-report-table tbody tr.hot{background:#d4d4d4}.heat-report-table tbody tr.longest{background:#e6e6e6}.heat-report-table .down-cell,.heat-report-table .diff-cell.diff-long{color:#cf7436}.heat-report-table .diff-cell.diff-short{color:#34445a}.heat-report-table .diff-cell.diff-flat{color:#34445a}.heat-report-table .up-cell{color:#34445a}
 .heat-report-filters{display:flex;flex-wrap:wrap;gap:7px 10px;margin:0 0 10px}.heat-report-filter{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;color:var(--text);font-size:13px;white-space:nowrap;cursor:pointer}.heat-report-filter input{margin:0;accent-color:var(--accent)}.heat-report-filter-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px}.heat-report-save{border:1px solid var(--accent);border-radius:7px;background:var(--accent);color:#fff;padding:6px 12px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.heat-report-save:disabled{opacity:.6;cursor:wait}.heat-report-save-status{font-size:12px;color:var(--muted)}.heat-report-table-scroll{max-width:100%;overflow-x:auto}.heat-report-top .heat-report-table{min-width:760px}
+.heat-report-chart{margin-top:12px;padding:14px 16px;border:1px solid var(--line);border-radius:9px;background:#fff;color:#34445a}.heat-report-chart-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:10px}.heat-report-chart-title{font-size:16px;font-weight:800}.heat-report-chart-note{font-size:12px;color:var(--muted)}.heat-report-chart-columns,.heat-report-chart-row{display:grid;grid-template-columns:minmax(0,1fr) 150px minmax(0,1fr);gap:10px;align-items:center}.heat-report-chart-columns{padding:0 0 7px;border-bottom:1px solid var(--line);font-size:13px;font-weight:800}.heat-report-chart-columns .down-label{text-align:right;color:#cf7436}.heat-report-chart-columns .up-label{color:#3f5878}.heat-report-chart-row{padding:8px 0;border-bottom:1px solid #edf0f4}.heat-report-chart-row[hidden],.heat-report-chart-empty[hidden]{display:none!important}.heat-report-chart-row:last-child{border-bottom:0}.heat-report-chart-side{display:flex;align-items:center;gap:8px;min-width:0}.heat-report-chart-value{min-width:66px;font-size:13px;font-weight:800;white-space:nowrap}.down-side .heat-report-chart-value{text-align:right;color:#cf7436}.up-side .heat-report-chart-value{color:#3f5878}.heat-report-chart-track{height:12px;min-width:0;background:#edf0f4;border-radius:999px;overflow:hidden}.down-side .heat-report-chart-track{display:flex;justify-content:flex-end}.heat-report-chart-fill{height:100%;min-width:0;border-radius:999px}.down-fill{background:#e7833f}.up-fill{background:#526f95}.heat-report-chart-band{text-align:center;font-size:13px;font-weight:800;white-space:nowrap}.heat-report-chart-prices{display:block;margin-top:3px;color:var(--muted);font-size:10px;font-weight:500;white-space:normal}.heat-report-chart-empty{padding:14px 0;color:var(--muted);font-size:13px;text-align:center}.heat-report-chart-foot{margin-top:8px;color:var(--muted);font-size:11px;line-height:1.5}
 .metric{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}.metric:last-child{border-bottom:0}
 .bar-row{display:grid;grid-template-columns:72px 1fr 54px;gap:10px;align-items:center;margin:8px 0}.bar{height:10px;background:#e7edf5;border-radius:999px;overflow:hidden}.fill{height:100%;background:linear-gradient(90deg,#56b6d7,#3f7fb1)}
 .triple{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .mini{font-size:12px;color:var(--muted)} .big{font-size:16px;font-weight:800}
 .upgrade-modal{position:fixed;inset:0;background:rgba(2,6,23,.55);display:none;align-items:center;justify-content:center;z-index:9999}.upgrade-modal.show{display:flex}.upgrade-card{width:min(880px,92vw);max-height:82vh;background:#0b1220;color:#e2e8f0;border:1px solid #334155;border-radius:10px;box-shadow:0 10px 30px rgba(2,6,23,.45);overflow:hidden}.upgrade-head{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #334155}.upgrade-title{font-size:14px;font-weight:700}.upgrade-close{background:transparent;border:1px solid #475569;color:#e2e8f0;border-radius:6px;padding:4px 8px;cursor:pointer}.upgrade-log{margin:0;padding:12px;white-space:pre-wrap;overflow:auto;max-height:62vh;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.45}.upgrade-foot{padding:8px 12px;border-top:1px solid #334155;font-size:12px;color:#94a3b8}.footer{margin:18px auto 0 auto;max-width:1200px;padding:10px 12px;font-size:12px;color:#64748b;text-align:center}
 @media (max-width:980px){.grid,.main-grid,.triple{grid-template-columns:1fr}.subgrid{grid-template-columns:1fr 1fr}.card:nth-child(2){border-right:0}.hero{align-items:flex-start;flex-direction:column}}
+@media (max-width:680px){.heat-report-chart{padding:12px 10px}.heat-report-chart-columns,.heat-report-chart-row{grid-template-columns:minmax(0,1fr) 108px minmax(0,1fr);gap:5px}.heat-report-chart-columns{font-size:11px}.heat-report-chart-value{min-width:54px;font-size:11px}.heat-report-chart-band{font-size:12px}}
 </style></head><body>
 <div class="nav"><div class="nav-left"><div class="brand">ETH Liquidation Map</div><div class="menu"><a href="/">清算热区</a><a href="/config">模型配置</a><a href="/monitor" class="active">雷区监控</a><a href="/map">盘口汇总</a><a href="/liquidations">强平清算</a><a href="/bubbles">气泡图</a><a href="/webdatasource">页面数据源</a><a href="/channel">消息通道</a><a href="/analysis">日内分析</a><a href="/analysis-backtest">单因子回测</a><a href="/analysis-backtest-liquidation">清算回测</a><a href="/analysis-backtest-2fa">双因子回测</a></div></div><div class="nav-right"><div class="theme-toggle"><button class="label" type="button">主题</button><button id="themeDark" onclick="setTheme('dark')">深色</button><button id="themeLight" onclick="setTheme('light')" class="active">浅色</button></div><a href="#" class="upgrade" onclick="return doUpgrade(event)">升级</a></div></div>
 <div class="wrap">
@@ -629,6 +631,55 @@ function renderHeatReportTable(d,bands,applyPointFilters){
   return html;
 }
 
+function renderHeatReportChart(d,bands){
+  const rows=[];
+  let maxValue=0;
+  for(let i=0;i<bands.length;i++){
+    const b=bands[i];
+    const bandKey=normalizeHeatReportBandKey(b&&b.band);
+    if(!bandKey) continue;
+    const up=Number(b.up_notional_usd||0);
+    const down=Number(b.down_notional_usd||0);
+    if(!Number.isFinite(up)||!Number.isFinite(down)) continue;
+    maxValue=Math.max(maxValue,up,down);
+    rows.push({band:bandKey,up:up,down:down,upPrice:b.up_price,downPrice:b.down_price});
+  }
+  let html='<section class="heat-report-chart" aria-label="多空清算量双向横条对比图"><div class="heat-report-chart-head"><div class="heat-report-chart-title">多空清算量对比</div><div class="heat-report-chart-note">横条越长，累计清算量越大；单位：亿美元</div></div><div class="heat-report-chart-columns"><div class="down-label">下方多单（下跌到此价位可能触发）</div><div></div><div class="up-label">上方空单（上涨到此价位可能触发）</div></div>';
+  if(!rows.length){
+    html+='<div class="heat-report-chart-empty">请勾选点位以显示对应对比</div>';
+  }else{
+    const scale=maxValue>0?maxValue:1;
+    rows.forEach(function(row){
+      const downWidth=(row.down/scale*100).toFixed(1);
+      const upWidth=(row.up/scale*100).toFixed(1);
+      html+='<div class="heat-report-chart-row" data-chart-band="'+row.band+'" data-down-value="'+row.down+'" data-up-value="'+row.up+'"'+(isHeatReportBandVisible(row.band)?'':' hidden')+' role="group" aria-label="'+row.band+'点内：下方多单 '+amountYi(row.down)+' 亿，上方空单 '+amountYi(row.up)+' 亿">'+
+        '<div class="heat-report-chart-side down-side"><span class="heat-report-chart-value">'+amountYi(row.down)+'亿</span><div class="heat-report-chart-track"><div class="heat-report-chart-fill down-fill" style="width:'+downWidth+'%"></div></div></div>'+
+        '<div class="heat-report-chart-band">'+row.band+'点内<span class="heat-report-chart-prices">跌至 '+fmtHeatPrice(row.downPrice)+'<br>涨至 '+fmtHeatPrice(row.upPrice)+'</span></div>'+
+        '<div class="heat-report-chart-side up-side"><div class="heat-report-chart-track"><div class="heat-report-chart-fill up-fill" style="width:'+upWidth+'%"></div></div><span class="heat-report-chart-value">'+amountYi(row.up)+'亿</span></div></div>';
+    });
+    html+='<div class="heat-report-chart-empty" data-chart-empty="1"'+(rows.some(function(row){return isHeatReportBandVisible(row.band);})?' hidden':'')+'>请勾选点位以显示对应对比</div>';
+  }
+  html+='<div class="heat-report-chart-foot">展示的是价格到达对应位置时可能触发的累计清算量分布，不代表价格涨跌预测。</div></section>';
+  return html;
+}
+
+function repaintHeatReportChart(chart){
+  if(!chart) return;
+  const rows=Array.from(chart.querySelectorAll('.heat-report-chart-row[data-chart-band]'));
+  let maxValue=0;
+  rows.forEach(function(row){if(!row.hidden) maxValue=Math.max(maxValue,Number(row.dataset.downValue||0),Number(row.dataset.upValue||0));});
+  if(maxValue<=0) maxValue=1;
+  rows.forEach(function(row){
+    if(row.hidden) return;
+    const down=Number(row.dataset.downValue||0),up=Number(row.dataset.upValue||0);
+    const downFill=row.querySelector('.down-fill'),upFill=row.querySelector('.up-fill');
+    if(downFill) downFill.style.width=(down/maxValue*100).toFixed(1)+'%';
+    if(upFill) upFill.style.width=(up/maxValue*100).toFixed(1)+'%';
+  });
+  const empty=chart.querySelector('[data-chart-empty]');
+  if(empty) empty.hidden=rows.some(function(row){return !row.hidden;});
+}
+
 function renderHeatReport(d){
   const topWrap=document.getElementById('heatReportTop');
   const detailWrap=document.getElementById('heatReport');
@@ -646,7 +697,7 @@ function renderHeatReport(d){
     return;
   }
   renderHeatReportFilters(bands);
-  if(topWrap) topWrap.innerHTML=renderHeatReportTable(d,bands,true);
+  if(topWrap){topWrap.innerHTML=renderHeatReportTable(d,bands,true)+renderHeatReportChart(d,bands);repaintHeatReportChart(topWrap.querySelector('.heat-report-chart'));}
   if(detailWrap) detailWrap.innerHTML=renderHeatReportTable(d,bands,monitorCaptureMode);
 }
 
@@ -884,6 +935,9 @@ if(heatReportFilters) heatReportFilters.addEventListener('change',function(event
   saveMonitorHeatReportHiddenBands();
   const row=document.querySelector('#heatReportTop tr[data-band="'+bandKey+'"]');
   if(row) row.hidden=!input.checked;
+  const chartRow=document.querySelector('#heatReportTop .heat-report-chart-row[data-chart-band="'+bandKey+'"]');
+  if(chartRow) chartRow.hidden=!input.checked;
+  repaintHeatReportChart(document.querySelector('#heatReportTop .heat-report-chart'));
   repaintHeatReportRowStriping(document.querySelector('#heatReportTop .heat-report-table'));
 });
 document.querySelectorAll('button[data-days]').forEach(function(b){b.onclick=function(){setWindow(Number(b.dataset.days)).catch(function(){});};});
