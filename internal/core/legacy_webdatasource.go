@@ -4830,17 +4830,29 @@ occupied.push(r);return r;
 function labelLinesForGroup(g,close,allGroups){const displayPrice=Number(g&&((g.display_price!=null)?g.display_price:g.price)||0),total=Number(g&&g.total||0),pct=Number(g&&((g.display_pct!=null)?g.display_pct:(close>0?((Number(g&&g.price||0)-close)/close*100):0))||0),cum=(g&&g.cumulative!=null)?Number(g.cumulative||0):cumulativeAmountFromClose(allGroups,g,close);return['$'+fmtPrice(displayPrice),fmtYi(total),'累计'+fmtYi(cum),(pct>=0?'+':'')+pct.toFixed(2)+'%'];}
 function drawGroupLabel(x,g,close,allGroups,sx,sy,W,H,padB,occupied){const anchorPrice=Number(g&&((g.anchor_price!=null)?g.anchor_price:g.price)||0),anchorVal=Number(g&&((g.anchor_value!=null)?g.anchor_value:g.total)||0);if(!(anchorPrice>0&&anchorVal>0))return;const lines=labelLinesForGroup(g,close,allGroups);const st=sideLabelStyle[g.side]||sideLabelStyle.long;const scale=normalizeLabelScale(labelScale),fontSize=Math.max(10,Math.round(12*scale)),lineHeight=Math.max(fontSize+1,Math.round(13*scale)),padX=Math.max(5,Math.round(5*scale)),padTop=Math.max(fontSize+2,Math.round(14*scale)),padBottom=Math.max(5,Math.round(6*scale));const prevFont=x.font;x.font='bold '+fontSize+'px sans-serif';let tw=0;for(const s of lines)tw=Math.max(tw,x.measureText(s).width);const bw=Math.ceil(tw+padX*2),bh=Math.ceil(padTop+lineHeight*(lines.length-1)+padBottom);const r=placeLabel(sx(anchorPrice),sy(anchorVal),bw,bh,W,H,padB,occupied);x.fillStyle=st.bg;x.strokeStyle=st.stroke;x.lineWidth=Math.max(1,Math.round(scale));x.fillRect(r.x,r.y,r.w,r.h);x.strokeRect(r.x,r.y,r.w,r.h);x.fillStyle=st.text;for(let i=0;i<lines.length;i++)x.fillText(lines[i],r.x+padX,r.y+padTop+i*lineHeight);x.font=prevFont;}
 function drawTop3GroupLabels(x,groups,close,allGroups,sx,sy,W,H,padL,padR,padT,padB,occupied){
-const layouts=[],plotBottom=H-padB,sides=['long','short'];
+const layouts=[],sides=['long','short'],scale=normalizeLabelScale(labelScale),rowGap=Math.max(6,Math.round(7*scale)),firstRowY=Math.max(2,padT+20),plotBottom=H-padB;
 for(const side of sides){
 const sideGroups=groups.filter(g=>g.side===side).sort((a,b)=>Number(b.total||0)-Number(a.total||0)).slice(0,3);
 if(!sideGroups.length)continue;
 const scale=normalizeLabelScale(labelScale),fontSize=Math.max(10,Math.min(16,Math.round(12*scale))),lineHeight=Math.max(fontSize+1,Math.round(13*scale)),padX=Math.max(5,Math.round(5*scale)),padTop=Math.max(fontSize+2,Math.round(14*scale)),padBottom=Math.max(5,Math.round(6*scale));
 const items=sideGroups.map((g,index)=>{const lines=labelLinesForGroup(g,close,allGroups);lines[0]='Top'+(index+1)+' '+lines[0];x.font='bold '+fontSize+'px sans-serif';let tw=0;for(const line of lines)tw=Math.max(tw,x.measureText(line).width);return{g:g,rank:index+1,lines:lines,bw:Math.ceil(tw+padX*2),bh:Math.ceil(padTop+lineHeight*(lines.length-1)+padBottom),padX:padX,padTop:padTop,lineHeight:lineHeight,fontSize:fontSize,scale:scale,st:sideLabelStyle[side]||sideLabelStyle.long};});
-items.forEach(item=>{
-const anchorX=sx(Number(item.g.anchor_price!=null?item.g.anchor_price:item.g.price)),anchorY=sy(Number(item.g.anchor_value!=null?item.g.anchor_value:item.g.total)),minX=padL+4,maxX=W-padR-4-item.bw,labelX=Math.max(minX,Math.min(anchorX-item.bw/2,maxX)),topLimit=Math.max(2,padT-14),startY=Math.max(topLimit,anchorY-item.bh-8),maxY=Math.max(startY,plotBottom-item.bh-4),step=Math.max(4,Math.round(5*scale));
-let labelY=startY;for(let y=startY;y<=maxY;y+=step){const rect={x:labelX,y:y,w:item.bw,h:item.bh};if(!occupied.some(other=>rectsOverlap(rect,other))){labelY=y;break;}labelY=y;}
-const label={x:labelX,y:labelY,w:item.bw,h:item.bh};occupied.push(label);layouts.push({item:item,label:label,anchorX:anchorX,anchorY:anchorY});
-});
+layouts.push(...items.map(item=>({item:item,anchorX:sx(Number(item.g.anchor_price!=null?item.g.anchor_price:item.g.price)),anchorY:sy(Number(item.g.anchor_value!=null?item.g.anchor_value:item.g.total))})));
+}
+if(close>0&&layouts.length){const markerX=sx(close),lastRowBottom=Math.max(...layouts.map(layout=>firstRowY+(layout.item.rank-1)*(layout.item.bh+rowGap)+layout.item.bh));if(markerX>=padL&&markerX<=W-padR)occupied.push({x:markerX-3,y:firstRowY,w:6,h:lastRowBottom-firstRowY});}
+for(const layout of layouts){
+const item=layout.item,anchorX=layout.anchorX,minX=padL+4,maxX=Math.max(minX,W-padR-4-item.bw),preferredX=Math.max(minX,Math.min(anchorX-item.bw/2,maxX)),rowY=firstRowY+(item.rank-1)*(item.bh+rowGap),candidates=[preferredX],shiftStep=Math.max(8,Math.round(10*scale));
+for(let shift=shiftStep;shift<=maxX-minX;shift+=shiftStep){candidates.push(Math.max(minX,preferredX-shift),Math.min(maxX,preferredX+shift));}
+let labelX=preferredX,bestScore=Infinity;
+for(const candidate of candidates){
+const rect={x:candidate,y:rowY,w:item.bw,h:item.bh};
+const collisions=occupied.filter(other=>rectsOverlap(rect,other));
+const coversAnchor=layout.anchorY>=rect.y&&layout.anchorY<=rect.y+rect.h&&layout.anchorX>=rect.x-2&&layout.anchorX<=rect.x+rect.w+2;
+if(!collisions.length&&!coversAnchor){labelX=candidate;bestScore=-1;break;}
+const overlapArea=collisions.reduce((total,other)=>total+Math.max(0,Math.min(rect.x+rect.w,other.x+other.w)-Math.max(rect.x,other.x))*Math.max(0,Math.min(rect.y+rect.h,other.y+other.h)-Math.max(rect.y,other.y)),0);
+const score=overlapArea+(coversAnchor?1000000000:0);
+if(score<bestScore){bestScore=score;labelX=candidate;}
+}
+const label={x:labelX,y:Math.min(rowY,Math.max(2,plotBottom-item.bh-2)),w:item.bw,h:item.bh};occupied.push(label);layout.label=label;
 }
 const prevFont=x.font;x.save();for(const layout of layouts){const item=layout.item,r=layout.label,ax=layout.anchorX,ay=layout.anchorY,edgeX=Math.max(r.x,Math.min(ax,r.x+r.w)),edgeY=ay<r.y?r.y:(ay>r.y+r.h?r.y+r.h:(ay-r.y<r.h/2?r.y:r.y+r.h));x.strokeStyle=item.st.line;x.lineWidth=Math.max(1,Math.round(item.scale));x.setLineDash([3,3]);x.beginPath();x.moveTo(edgeX,edgeY);x.lineTo(ax,ay);x.stroke();}x.setLineDash([]);for(const layout of layouts){const item=layout.item,r=layout.label;x.fillStyle=item.st.bg;x.strokeStyle=item.st.stroke;x.lineWidth=Math.max(1,Math.round(item.scale));x.fillRect(r.x,r.y,r.w,r.h);x.strokeRect(r.x,r.y,r.w,r.h);x.fillStyle=item.st.text;x.font='bold '+item.fontSize+'px sans-serif';for(let i=0;i<item.lines.length;i++)x.fillText(item.lines[i],r.x+item.padX,r.y+item.padTop+i*item.lineHeight);}x.restore();x.font=prevFont;
 }
@@ -4886,7 +4898,7 @@ if(maxCum>0){const rightAxisMax=Math.max(1,maxCum*1.1),rightGridStep=niceAxisSte
 x.fillStyle='#64748b';for(let i=0;i<=6;i++){const p=minP+span*(i/6),px=sx(p),label=fmtPrice(p),lw=x.measureText(label).width;x.fillText(label,Math.max(padL,Math.min(px-lw/2,W-padR-lw)),H-10);}
 const currentPriceLabel=drawCurrentPriceMarker(x,close,sx,padT,by,W);
 const top3State=top3Visibility(currentWindowKey()),allTop3=topStackLabels(groups),labels=allTop3.filter(g=>!!top3State[String(g&&g.side||'').toLowerCase()==='short'?'short':'long']),top3Keys=new Set(labels.map(groupLabelKey)),bandLabels=buildBandLabelEntries(allGroups,close,minP,maxP).filter(g=>!top3Keys.has(groupLabelKey(g)));x.font='bold 12px sans-serif';
-const occupied=[];if(currentPriceLabel)occupied.push(currentPriceLabel);for(const g of bandLabels)drawGroupLabel(x,g,close,allGroups,sx,sy,W,H,padB,occupied);drawTop3GroupLabels(x,labels,close,allGroups,sx,sy,W,H,padL,padR,padT,padB,occupied);
+const occupied=[];if(currentPriceLabel)occupied.push(currentPriceLabel);drawTop3GroupLabels(x,labels,close,allGroups,sx,sy,W,H,padL,padR,padT,padB,occupied);for(const g of bandLabels)drawGroupLabel(x,g,close,allGroups,sx,sy,W,H,padB,occupied);
 mapHoverMeta={pw:pw,padL:padL,padR:padR,baseMin:baseMin,baseMax:baseMax};
 }
 function drawCurrentPriceMarker(x,close,sx,padT,by,W){
