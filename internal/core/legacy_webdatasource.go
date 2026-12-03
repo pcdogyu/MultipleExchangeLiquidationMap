@@ -1380,6 +1380,39 @@ func webDataSourceExtractChartAxesJS(findTargetPanelJS string) string {
 			if (instance && typeof instance.getModel === 'function' && typeof instance.getOption === 'function') break;
 			instance = null;
 		}
+		if (!instance) {
+			const queue = [];
+			const seen = new WeakSet();
+			const push = (value, depth) => {
+				if (!value || (typeof value !== 'object' && typeof value !== 'function') || depth > 10 || queue.length >= 12000) return;
+				if (typeof value.nodeType === 'number' || seen.has(value)) return;
+				seen.add(value);
+				queue.push({value, depth});
+			};
+			for (const target of targets) {
+				try {
+					for (const key of Object.getOwnPropertyNames(target)) {
+						const lower = key.toLowerCase();
+						if (lower.includes('reactfiber') || lower.includes('reactinternalinstance') || lower.includes('reactprops') || lower.includes('echart')) push(target[key], 0);
+					}
+				} catch (_) {}
+			}
+			for (let i = 0; i < queue.length; i++) {
+				const item = queue[i];
+				const value = item.value;
+				if (typeof value.getModel === 'function' && typeof value.getOption === 'function') {
+					instance = value;
+					break;
+				}
+				if (item.depth >= 10) continue;
+				let keys = [];
+				try { keys = Object.getOwnPropertyNames(value); } catch (_) {}
+				for (const key of keys) {
+					if (key === 'parentNode' || key === 'ownerDocument' || key === 'documentElement' || key === 'body' || key === 'window' || key === 'document') continue;
+					try { push(value[key], item.depth + 1); } catch (_) {}
+				}
+			}
+		}
 		if (!instance) return null;
 		const option = instance.getOption() || {};
 		const axisOptions = Array.isArray(option.yAxis) ? option.yAxis : (option.yAxis ? [option.yAxis] : []);
