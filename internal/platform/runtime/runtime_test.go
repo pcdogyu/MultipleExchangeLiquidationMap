@@ -188,16 +188,16 @@ func TestHandleWindowsUpgradePullStartsDetachedWrapper(t *testing.T) {
 	t.Setenv("TEMP", t.TempDir())
 	var started bool
 	m := &Manager{
-		start: func(name string, args ...string) error {
+		run: func(name string, args ...string) ([]byte, error) {
 			started = true
-			if name != "cmd" {
-				t.Fatalf("expected cmd starter, got %s", name)
+			if name != "powershell.exe" {
+				t.Fatalf("expected PowerShell launcher, got %s", name)
 			}
 			joined := strings.Join(args, " ")
-			if !strings.Contains(joined, "start") || !strings.Contains(joined, "liqmap-upgrade-run.bat") {
+			if !strings.Contains(joined, "Start-Process") || !strings.Contains(joined, "-WindowStyle Hidden") || !strings.Contains(joined, "liqmap-upgrade-run.bat") {
 				t.Fatalf("unexpected detached upgrade command: %v", args)
 			}
-			return nil
+			return []byte("1234"), nil
 		},
 	}
 

@@ -27,7 +27,6 @@ var (
 type Manager struct {
 	debug bool
 	run   func(name string, args ...string) ([]byte, error)
-	start func(name string, args ...string) error
 	async func(fn func())
 }
 
@@ -36,13 +35,6 @@ func New(debug bool) *Manager {
 		debug: debug,
 		run: func(name string, args ...string) ([]byte, error) {
 			return exec.Command(name, args...).CombinedOutput()
-		},
-		start: func(name string, args ...string) error {
-			cmd := exec.Command(name, args...)
-			if err := cmd.Start(); err != nil {
-				return err
-			}
-			return cmd.Process.Release()
 		},
 		async: func(fn func()) {
 			go fn()
@@ -262,10 +254,29 @@ func (m *Manager) queueWindowsUpgrade() error {
 	if err := os.WriteFile(wrapperPath, []byte(script), 0o644); err != nil {
 		return err
 	}
-	if m.start == nil {
-		return errors.New("detached process starter is not configured")
+	if m.run == nil {
+		return errors.New("process runner is not configured")
 	}
-	return m.start("cmd", "/d", "/s", "/c", "start", "\"\"", "/min", wrapperPath)
+	command := strings.Join([]string{
+		"$ErrorActionPreference = 'Stop'",
+		"$wrapper = '" + quotePowerShellArg(wrapperPath) + "'",
+		"$batchCommand = '\"\"' + $wrapper + '\"\"'",
+		"$child = Start-Process -FilePath $env:ComSpec -ArgumentList @('/d', '/s', '/c', $batchCommand) -WindowStyle Hidden -PassThru -ErrorAction Stop",
+		"if (-not $child) { throw 'Start-Process did not return a process' }",
+		"Write-Output $child.Id",
+	}, "; ")
+	output, err := m.run("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command)
+	if err != nil {
+		detail := strings.TrimSpace(string(output))
+		message := "[upgrade launcher failed] " + err.Error()
+		if detail != "" {
+			message += "\n" + detail
+		}
+		_ = os.WriteFile(logPath, []byte(message+"\n"), 0o644)
+		_ = os.WriteFile(exitPath, []byte("1\n"), 0o644)
+		return fmt.Errorf("start detached Windows upgrade: %w: %s", err, detail)
+	}
+	return nil
 }
 
 func (m *Manager) handleWindowsUpgradeProgress(w http.ResponseWriter) {
@@ -290,6 +301,10 @@ func upgradeStatePath(name string) string {
 
 func quoteBatchArg(value string) string {
 	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+}
+
+func quotePowerShellArg(value string) string {
+	return strings.ReplaceAll(value, "'", "''")
 }
 
 func readTextFile(path string) string {
