@@ -4830,22 +4830,17 @@ occupied.push(r);return r;
 function labelLinesForGroup(g,close,allGroups){const displayPrice=Number(g&&((g.display_price!=null)?g.display_price:g.price)||0),total=Number(g&&g.total||0),pct=Number(g&&((g.display_pct!=null)?g.display_pct:(close>0?((Number(g&&g.price||0)-close)/close*100):0))||0),cum=(g&&g.cumulative!=null)?Number(g.cumulative||0):cumulativeAmountFromClose(allGroups,g,close);return['$'+fmtPrice(displayPrice),fmtYi(total),'累计'+fmtYi(cum),(pct>=0?'+':'')+pct.toFixed(2)+'%'];}
 function drawGroupLabel(x,g,close,allGroups,sx,sy,W,H,padB,occupied){const anchorPrice=Number(g&&((g.anchor_price!=null)?g.anchor_price:g.price)||0),anchorVal=Number(g&&((g.anchor_value!=null)?g.anchor_value:g.total)||0);if(!(anchorPrice>0&&anchorVal>0))return;const lines=labelLinesForGroup(g,close,allGroups);const st=sideLabelStyle[g.side]||sideLabelStyle.long;const scale=normalizeLabelScale(labelScale),fontSize=Math.max(10,Math.round(12*scale)),lineHeight=Math.max(fontSize+1,Math.round(13*scale)),padX=Math.max(5,Math.round(5*scale)),padTop=Math.max(fontSize+2,Math.round(14*scale)),padBottom=Math.max(5,Math.round(6*scale));const prevFont=x.font;x.font='bold '+fontSize+'px sans-serif';let tw=0;for(const s of lines)tw=Math.max(tw,x.measureText(s).width);const bw=Math.ceil(tw+padX*2),bh=Math.ceil(padTop+lineHeight*(lines.length-1)+padBottom);const r=placeLabel(sx(anchorPrice),sy(anchorVal),bw,bh,W,H,padB,occupied);x.fillStyle=st.bg;x.strokeStyle=st.stroke;x.lineWidth=Math.max(1,Math.round(scale));x.fillRect(r.x,r.y,r.w,r.h);x.strokeRect(r.x,r.y,r.w,r.h);x.fillStyle=st.text;for(let i=0;i<lines.length;i++)x.fillText(lines[i],r.x+padX,r.y+padTop+i*lineHeight);x.font=prevFont;}
 function drawTop3GroupLabels(x,groups,close,allGroups,sx,sy,W,H,padL,padR,padT,padB,occupied){
-const layouts=[],plotBottom=H-padB,closeX=sx(close),sides=['long','short'];
+const layouts=[],plotBottom=H-padB,sides=['long','short'];
 for(const side of sides){
 const sideGroups=groups.filter(g=>g.side===side).sort((a,b)=>Number(b.total||0)-Number(a.total||0)).slice(0,3);
 if(!sideGroups.length)continue;
 const scale=normalizeLabelScale(labelScale),fontSize=Math.max(10,Math.min(16,Math.round(12*scale))),lineHeight=Math.max(fontSize+1,Math.round(13*scale)),padX=Math.max(5,Math.round(5*scale)),padTop=Math.max(fontSize+2,Math.round(14*scale)),padBottom=Math.max(5,Math.round(6*scale));
 const items=sideGroups.map((g,index)=>{const lines=labelLinesForGroup(g,close,allGroups);lines[0]='Top'+(index+1)+' '+lines[0];x.font='bold '+fontSize+'px sans-serif';let tw=0;for(const line of lines)tw=Math.max(tw,x.measureText(line).width);return{g:g,rank:index+1,lines:lines,bw:Math.ceil(tw+padX*2),bh:Math.ceil(padTop+lineHeight*(lines.length-1)+padBottom),padX:padX,padTop:padTop,lineHeight:lineHeight,fontSize:fontSize,scale:scale,st:sideLabelStyle[side]||sideLabelStyle.long};});
-const columnWidth=Math.max(...items.map(item=>item.bw)),primaryX=sx(Number(items[0].g.anchor_price!=null?items[0].g.anchor_price:items[0].g.price));
-let minX=padL+4,maxX=W-padR-4-columnWidth,preferredX=side==='long'?primaryX-columnWidth-12:primaryX+12;
-if(side==='long'&&closeX-columnWidth-10>=minX)maxX=Math.min(maxX,closeX-columnWidth-10);
-if(side==='short'&&closeX+10<=maxX)minX=Math.max(minX,closeX+10);
-if(maxX<minX){minX=6;maxX=Math.max(6,W-6-columnWidth);}
-const columnX=Math.max(minX,Math.min(preferredX,maxX));
-const stackGap=Math.max(4,Math.round(6*scale)),stackHeight=items.reduce((height,item)=>height+item.bh,0)+stackGap*(items.length-1),stackTop=padT+5,maxStackTop=Math.max(stackTop,plotBottom-stackHeight-6),stackCandidates=[];
-for(let y=stackTop;y<=maxStackTop;y+=4)stackCandidates.push(y);if(stackCandidates[stackCandidates.length-1]!==maxStackTop)stackCandidates.push(maxStackTop);
-let chosenStackTop=stackTop;for(const candidate of stackCandidates){let y=candidate,overlap=false;for(const item of items){const rect={x:columnX,y:y,w:item.bw,h:item.bh};if(occupied.some(other=>rectsOverlap(rect,other))){overlap=true;break;}y+=item.bh+stackGap;}if(!overlap){chosenStackTop=candidate;break;}}
-let labelY=chosenStackTop;items.forEach(item=>{const label={x:columnX,y:labelY,w:item.bw,h:item.bh};occupied.push(label);layouts.push({item:item,label:label,anchorX:sx(Number(item.g.anchor_price!=null?item.g.anchor_price:item.g.price)),anchorY:sy(Number(item.g.anchor_value!=null?item.g.anchor_value:item.g.total))});labelY+=item.bh+stackGap;});
+items.forEach(item=>{
+const anchorX=sx(Number(item.g.anchor_price!=null?item.g.anchor_price:item.g.price)),anchorY=sy(Number(item.g.anchor_value!=null?item.g.anchor_value:item.g.total)),minX=padL+4,maxX=W-padR-4-item.bw,labelX=Math.max(minX,Math.min(anchorX-item.bw/2,maxX)),topLimit=Math.max(2,padT-14),startY=Math.max(topLimit,anchorY-item.bh-8),maxY=Math.max(startY,plotBottom-item.bh-4),step=Math.max(4,Math.round(5*scale));
+let labelY=startY;for(let y=startY;y<=maxY;y+=step){const rect={x:labelX,y:y,w:item.bw,h:item.bh};if(!occupied.some(other=>rectsOverlap(rect,other))){labelY=y;break;}labelY=y;}
+const label={x:labelX,y:labelY,w:item.bw,h:item.bh};occupied.push(label);layouts.push({item:item,label:label,anchorX:anchorX,anchorY:anchorY});
+});
 }
 const prevFont=x.font;x.save();for(const layout of layouts){const item=layout.item,r=layout.label,ax=layout.anchorX,ay=layout.anchorY,edgeX=Math.max(r.x,Math.min(ax,r.x+r.w)),edgeY=ay<r.y?r.y:(ay>r.y+r.h?r.y+r.h:(ay-r.y<r.h/2?r.y:r.y+r.h));x.strokeStyle=item.st.line;x.lineWidth=Math.max(1,Math.round(item.scale));x.setLineDash([3,3]);x.beginPath();x.moveTo(edgeX,edgeY);x.lineTo(ax,ay);x.stroke();}x.setLineDash([]);for(const layout of layouts){const item=layout.item,r=layout.label;x.fillStyle=item.st.bg;x.strokeStyle=item.st.stroke;x.lineWidth=Math.max(1,Math.round(item.scale));x.fillRect(r.x,r.y,r.w,r.h);x.strokeRect(r.x,r.y,r.w,r.h);x.fillStyle=item.st.text;x.font='bold '+item.fontSize+'px sans-serif';for(let i=0;i<item.lines.length;i++)x.fillText(item.lines[i],r.x+item.padX,r.y+item.padTop+i*item.lineHeight);}x.restore();x.font=prevFont;
 }
@@ -4889,15 +4884,15 @@ for(const g of groups){const px=sx(g.price);let acc=0;for(let i=0;i<dimensionOrd
 const cumLong=buildCumulativeSeries(groups,'long',minP,maxP),cumShort=buildCumulativeSeries(groups,'short',minP,maxP);const maxCum=Math.max(0,...(cumLong.length?cumLong.map(it=>it.total):[0]),...(cumShort.length?cumShort.map(it=>it.total):[0]));
 if(maxCum>0){const rightAxisMax=Math.max(1,maxCum*1.1),rightGridStep=niceAxisStep(rightAxisMax,6),rightAxis=resolveMapAxis(currentMap.right_axis,rightAxisMax,rightGridStep),scy=v=>mapAxisY(rightAxis,v,padT,by);x.fillStyle='#475569';x.fillText('累计',W-padR+8,padT-4);drawMapYAxis(x,rightAxis,'right',padT,by,padL,padR,W,false);drawCumulativeLine(x,cumLong,sx,scy,by,'long');drawCumulativeLine(x,cumShort,sx,scy,by,'short');}
 x.fillStyle='#64748b';for(let i=0;i<=6;i++){const p=minP+span*(i/6),px=sx(p),label=fmtPrice(p),lw=x.measureText(label).width;x.fillText(label,Math.max(padL,Math.min(px-lw/2,W-padR-lw)),H-10);}
-drawCurrentPriceMarker(x,close,sx,padT,by,W);
+const currentPriceLabel=drawCurrentPriceMarker(x,close,sx,padT,by,W);
 const top3State=top3Visibility(currentWindowKey()),allTop3=topStackLabels(groups),labels=allTop3.filter(g=>!!top3State[String(g&&g.side||'').toLowerCase()==='short'?'short':'long']),top3Keys=new Set(labels.map(groupLabelKey)),bandLabels=buildBandLabelEntries(allGroups,close,minP,maxP).filter(g=>!top3Keys.has(groupLabelKey(g)));x.font='bold 12px sans-serif';
-const occupied=[];for(const g of bandLabels)drawGroupLabel(x,g,close,allGroups,sx,sy,W,H,padB,occupied);drawTop3GroupLabels(x,labels,close,allGroups,sx,sy,W,H,padL,padR,padT,padB,occupied);
+const occupied=[];if(currentPriceLabel)occupied.push(currentPriceLabel);for(const g of bandLabels)drawGroupLabel(x,g,close,allGroups,sx,sy,W,H,padB,occupied);drawTop3GroupLabels(x,labels,close,allGroups,sx,sy,W,H,padL,padR,padT,padB,occupied);
 mapHoverMeta={pw:pw,padL:padL,padR:padR,baseMin:baseMin,baseMax:baseMax};
 }
 function drawCurrentPriceMarker(x,close,sx,padT,by,W){
-if(!(close>0))return;
+if(!(close>0))return null;
 const px=sx(close);
-if(!(px>=0&&px<=W))return;
+if(!(px>=0&&px<=W))return null;
 const lineTop=padT+30;
 const arrowTipY=padT+16;
 const arrowBaseY=padT+28;
@@ -4929,6 +4924,7 @@ x.fillStyle='#374151';
 x.font='12px sans-serif';
 x.fillText(label,labelX,padT+11);
 x.restore();
+return{x:labelX-4,y:padT-1,w:labelW+8,h:16};
 }
 function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
 function resetMapView(){mapViewMin=null;mapViewMax=null;}
