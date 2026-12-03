@@ -164,6 +164,7 @@ type WebDataSourceSnapshotMeta struct {
 type WebDataSourceMapResponse struct {
 	HasData       bool                       `json:"has_data"`
 	Window        string                     `json:"window"`
+	StackBy       string                     `json:"stack_by,omitempty"`
 	GeneratedAt   int64                      `json:"generated_at"`
 	CurrentPrice  float64                    `json:"current_price"`
 	RangeLow      float64                    `json:"range_low"`
@@ -930,7 +931,9 @@ func webDataSourceFindTargetPanelJS() string {
 				const periodRoots = Array.from(container.querySelectorAll('div.MuiSelect-root')).filter(isPeriodRoot);
 				const chartRoot = container.querySelector('.echarts-for-react');
 				const hasRefresh = Array.from(container.querySelectorAll('button')).some(isRefreshButton);
-				if (periodRoots.length && chartRoot && hasRefresh) {
+				const chartCount = container.querySelectorAll('.echarts-for-react').length;
+				const panelText = String(container.innerText || container.textContent || '').replace(/\s+/g, ' ');
+				if (periodRoots.length === 1 && chartRoot && chartCount === 1 && hasRefresh && panelText.includes('ETH Exchange Liquidation Map')) {
 					return container;
 				}
 				container = container.parentElement;
@@ -1200,21 +1203,24 @@ func webDataSourceExtractChartPayloadJS(findTargetPanelJS string) string {
 			}
 			return source;
 		};
-		const inferExchange = name => {
-			const labels = ['Binance', 'OKX', 'Bybit', 'Bitget', 'Gate', 'MEXC', 'HTX', 'KuCoin', 'Deribit', 'BitMEX', 'Hyperliquid'];
-			for (const label of labels) {
+		const knownExchanges = ['Binance', 'OKX', 'Bybit', 'Bitget', 'Gate', 'MEXC', 'HTX', 'KuCoin', 'Deribit', 'BitMEX', 'Hyperliquid'];
+		const inferKnownExchange = name => {
+			for (const label of knownExchanges) {
 				if (String(name || '').toLowerCase().includes(label.toLowerCase())) {
 					return label;
 				}
 			}
-			return String(name || 'UNKNOWN').trim() || 'UNKNOWN';
+			return '';
+		};
+		const inferExchange = name => {
+			return inferKnownExchange(name) || String(name || 'UNKNOWN').trim() || 'UNKNOWN';
 		};
 		const inferLeverage = name => {
 			const match = String(name || '').match(/(?:^|[^0-9])(10|25|50|100)\s*x/i);
 			return match ? match[1] + 'x' : '';
 		};
 		const input = panel.querySelector('input.MuiAutocomplete-input[role="combobox"]');
-		const selectedExchange = input ? inferExchange(input.value) : '';
+		const selectedExchange = input ? inferKnownExchange(input.value) : '';
 		const numericIndexes = row => {
 			const indexes = [];
 			if (!Array.isArray(row)) return indexes;
@@ -4031,6 +4037,7 @@ func (m *WebDataSourceManager) captureWindowV2(session *webDataSourceSession, pr
 	} else {
 		m.appendStepLog("Capture CoinGlass Y-axis scales", "info", "远端刻度暂不可读，本地图表沿用自动刻度")
 	}
+	payload["stack_by"] = "exchange"
 
 	return payload, meta, nil
 }
@@ -4733,11 +4740,18 @@ function resetLabelScale(){if(Math.abs(labelScale-1)<0.001){renderLabelSizeContr
 function toggleTop3LabelVisibility(side){side=String(side||'').toLowerCase();if(side!=='long'&&side!=='short')return;const key=currentWindowKey();const visibility=top3Visibility(key);visibility[side]=!visibility[side];top3LabelVisibility[normalizeWindowKey(key)]={long:!!visibility.long,short:!!visibility.short};persistTop3LabelVisibility();renderTop3Controls(key);draw();}
 const leverageOrder=['10x','25x','50x','100x','unknown'];
 const leverageStyle={'10x':{fill:'rgba(124,193,231,0.72)',stroke:'rgba(105,180,220,0.98)',swatch:'#7cc1e7'},'25x':{fill:'rgba(82,127,255,0.78)',stroke:'rgba(69,109,239,0.98)',swatch:'#527fff'},'50x':{fill:'rgba(255,193,0,0.78)',stroke:'rgba(240,177,0,0.98)',swatch:'#ffc100'},'100x':{fill:'rgba(255,131,24,0.72)',stroke:'rgba(255,127,18,0.98)',swatch:'#ff8318'},unknown:{fill:'rgba(148,163,184,0.58)',stroke:'rgba(100,116,139,0.90)',swatch:'#94a3b8'}};
+const exchangeOrder=['BINANCE','OKX','BYBIT','BITGET','GATE','MEXC','HTX','KUCOIN','DERIBIT','BITMEX','HYPERLIQUID','UNKNOWN'];
+const exchangeLabels={BINANCE:'Binance',OKX:'OKX',BYBIT:'Bybit',BITGET:'Bitget',GATE:'Gate',MEXC:'MEXC',HTX:'HTX',KUCOIN:'KuCoin',DERIBIT:'Deribit',BITMEX:'BitMEX',HYPERLIQUID:'Hyperliquid',UNKNOWN:'Other'};
+const exchangePalette=[{fill:'rgba(255,131,24,0.72)',stroke:'rgba(255,127,18,0.98)',swatch:'#ff8318'},{fill:'rgba(255,193,0,0.78)',stroke:'rgba(240,177,0,0.98)',swatch:'#ffc100'},{fill:'rgba(97,205,215,0.76)',stroke:'rgba(71,184,197,0.98)',swatch:'#61cdd7'},{fill:'rgba(82,127,255,0.76)',stroke:'rgba(69,109,239,0.98)',swatch:'#527fff'},{fill:'rgba(168,117,255,0.72)',stroke:'rgba(147,91,237,0.98)',swatch:'#a875ff'},{fill:'rgba(16,185,129,0.72)',stroke:'rgba(13,148,136,0.98)',swatch:'#10b981'}];
 function leverageKey(v){const s=String(v||'').toLowerCase().replace(/\s+/g,'');const m=s.match(/(?:^|[^0-9])(100|50|25|10)(?:x|倍)?(?:$|[^0-9])/);return m?m[1]+'x':'unknown';}
-function ensureLeverageLegend(points){const chartWrap=document.querySelector('.chart-wrap');if(!chartWrap||!chartWrap.parentElement)return;let host=document.getElementById('leverageLegend');if(!host){host=document.createElement('div');host.id='leverageLegend';host.style.cssText='display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;padding:0 4px 4px;min-height:20px;font-size:12px;color:var(--muted,#64748b);flex:none';chartWrap.parentElement.insertBefore(host,chartWrap);}const hasUnknown=(points||[]).some(pt=>leverageKey(pt.leverage)==='unknown');const items=leverageOrder.filter(key=>key!=='unknown'||hasUnknown);host.innerHTML=items.map(key=>'<span style="display:inline-flex;align-items:center;gap:5px"><i style="display:inline-block;width:9px;height:9px;background:'+leverageStyle[key].swatch+';border-radius:2px"></i>'+key+'</span>').join('');}
-function buildStackGroups(points){
+function exchangeKey(v){return String(v||'').trim().toUpperCase()||'UNKNOWN';}
+function stackDimensionOrder(points,stackBy){if(stackBy==='exchange'){const present=new Set((points||[]).map(pt=>exchangeKey(pt.exchange)));return Array.from(present).sort((a,b)=>{const ai=exchangeOrder.indexOf(a),bi=exchangeOrder.indexOf(b);return(ai<0?exchangeOrder.length:ai)-(bi<0?exchangeOrder.length:bi)||a.localeCompare(b);});}const hasUnknown=(points||[]).some(pt=>leverageKey(pt.leverage)==='unknown');return leverageOrder.filter(key=>key!=='unknown'||hasUnknown);}
+function stackDimensionStyle(key,stackBy,index){if(stackBy!=='exchange')return leverageStyle[key]||leverageStyle.unknown;const rank=Number.isInteger(index)&&index>=0?index:Math.max(0,stackDimensionOrder(currentMap&&currentMap.points,stackBy).indexOf(key));return exchangePalette[rank%exchangePalette.length];}
+function stackDimensionLabel(key,stackBy){return stackBy==='exchange'?(exchangeLabels[key]||key):key;}
+function ensureStackLegend(points,stackBy){const chartWrap=document.querySelector('.chart-wrap');if(!chartWrap||!chartWrap.parentElement)return;let host=document.getElementById('leverageLegend');if(!host){host=document.createElement('div');host.id='leverageLegend';host.style.cssText='display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;padding:0 4px 4px;min-height:20px;font-size:12px;color:var(--muted,#64748b);flex:none';chartWrap.parentElement.insertBefore(host,chartWrap);}const items=stackDimensionOrder(points,stackBy);host.innerHTML=items.map((key,index)=>{const style=stackDimensionStyle(key,stackBy,index);return'<span style="display:inline-flex;align-items:center;gap:5px"><i style="display:inline-block;width:9px;height:9px;background:'+style.swatch+';border-radius:2px"></i>'+stackDimensionLabel(key,stackBy)+'</span>';}).join('');}
+function buildStackGroups(points,stackBy){
 const groups=new Map();
-for(const pt of points||[]){const price=Number(pt.price||0),val=Number(pt.liq_value||0);if(!(price>0&&val>0))continue;const side=String(pt.side||'').toLowerCase()==='short'?'short':'long';const key=side+'|'+price.toFixed(4);let g=groups.get(key);if(!g){g={side,price,total:0,parts:{'10x':0,'25x':0,'50x':0,'100x':0,unknown:0}};groups.set(key,g);}const leverage=leverageKey(pt.leverage);g.parts[leverage]=(g.parts[leverage]||0)+val;g.total+=val;}
+for(const pt of points||[]){const price=Number(pt.price||0),val=Number(pt.liq_value||0);if(!(price>0&&val>0))continue;const side=String(pt.side||'').toLowerCase()==='short'?'short':'long';const key=side+'|'+price.toFixed(4);let g=groups.get(key);if(!g){g={side,price,total:0,parts:{}};groups.set(key,g);}const dimension=stackBy==='exchange'?exchangeKey(pt.exchange):leverageKey(pt.leverage);g.parts[dimension]=(g.parts[dimension]||0)+val;g.total+=val;}
 return Array.from(groups.values()).sort((a,b)=>a.price-b.price);
 }
 function topStackLabels(groups){const out=[];for(const side of ['long','short']){out.push(...groups.filter(g=>g.side===side).sort((a,b)=>b.total-a.total).slice(0,3));}return out;}
@@ -4816,9 +4830,9 @@ function drawWebDataSourceChart(x,W,H){
 if(renderedBandControlsKey!==currentWindowKey())renderBandControls(currentWindowKey());
 if(renderedLabelScaleValue!==labelScale)renderLabelSizeControls();
 if(!renderedTop3ControlsKey||!renderedTop3ControlsKey.startsWith(currentWindowKey()+'|'))renderTop3Controls(currentWindowKey());
-ensureLeverageLegend(currentMap&&currentMap.points);
+const stackBy=currentMap&&currentMap.stack_by==='exchange'?'exchange':'leverage';ensureStackLegend(currentMap&&currentMap.points,stackBy);
 if(!currentMap||!currentMap.has_data||!(currentMap.points||[]).length){mapHoverMeta=null;x.fillStyle='#64748b';x.font='14px sans-serif';x.fillText('暂无有效抓取点位',20,24);return;}
-const pts=currentMap.points||[],allGroups=buildStackGroups(pts);const baseMin=Number(currentMap.range_low||Math.min(...pts.map(p=>Number(p.price||0))));const baseMax=Number(currentMap.range_high||Math.max(...pts.map(p=>Number(p.price||0))));const padL=70,padR=78,padT=20,padB=40,pw=W-padL-padR,ph=H-padT-padB,by=padT+ph;const close=Number(currentMap.current_price||0);
+const pts=currentMap.points||[],dimensionOrder=stackDimensionOrder(pts,stackBy),allGroups=buildStackGroups(pts,stackBy);const baseMin=Number(currentMap.range_low||Math.min(...pts.map(p=>Number(p.price||0))));const baseMax=Number(currentMap.range_high||Math.max(...pts.map(p=>Number(p.price||0))));const padL=70,padR=78,padT=20,padB=40,pw=W-padL-padR,ph=H-padT-padB,by=padT+ph;const close=Number(currentMap.current_price||0);
 if(!(baseMax>baseMin)){mapHoverMeta=null;x.fillStyle='#64748b';x.font='14px sans-serif';x.fillText('价格区间无效',20,24);return;}
 if(mapViewMin==null||mapViewMax==null||!(mapViewMax>mapViewMin)){mapViewMin=baseMin;mapViewMax=baseMax;}
 [mapViewMin,mapViewMax]=clampMapView(mapViewMin,mapViewMax,baseMin,baseMax);
@@ -4827,7 +4841,7 @@ if(!groups.length){mapHoverMeta={pw:pw,padL:padL,padR:padR,baseMin:baseMin,baseM
 const maxV=Math.max(1,...groups.map(g=>Number(g.total||0))),leftAxisMax=Math.max(1000000,maxV*1.1),leftGridStep=Math.max(1000000,Math.ceil(leftAxisMax/6000000)*1000000),leftAxis=resolveMapAxis(currentMap.left_axis,leftAxisMax,leftGridStep);const sx=v=>padL+((v-minP)/span)*pw,sy=v=>mapAxisY(leftAxis,v,padT,by),barBaseY=sy(0);
 x.font='12px sans-serif';drawMapYAxis(x,leftAxis,'left',padT,by,padL,padR,W,true);
 const priceCount=new Set(groups.map(g=>String(Number(g.price||0).toFixed(4)))).size||groups.length;const barW=Math.max(2,Math.min(10,pw/Math.max(80,priceCount*1.35)));
-for(const g of groups){const px=sx(g.price);let acc=0;for(const leverage of leverageOrder){const val=Number((g.parts||{})[leverage]||0);if(!(val>0))continue;const y0=sy(acc),y1=sy(acc+val),h=Math.max(1,y0-y1),st=leverageStyle[leverage]||leverageStyle.unknown;x.fillStyle=st.fill;x.strokeStyle=st.stroke;x.fillRect(px-barW/2,y1,barW,h);x.strokeRect(px-barW/2,y1,barW,h);acc+=val;}const cum=cumulativeAmountFromClose(allGroups,g,close);const topY=sy(g.total);mapBarHoverMeta.push({x:px-barW/2-3,y:topY,w:barW+6,h:Math.max(8,barBaseY-topY),price:g.price,total:g.total,cumulative:cum,pct:close>0?((g.price-close)/close*100):0,side:g.side});}
+for(const g of groups){const px=sx(g.price);let acc=0;for(let i=0;i<dimensionOrder.length;i++){const dimension=dimensionOrder[i],val=Number((g.parts||{})[dimension]||0);if(!(val>0))continue;const y0=sy(acc),y1=sy(acc+val),h=Math.max(1,y0-y1),st=stackDimensionStyle(dimension,stackBy,i);x.fillStyle=st.fill;x.strokeStyle=st.stroke;x.fillRect(px-barW/2,y1,barW,h);x.strokeRect(px-barW/2,y1,barW,h);acc+=val;}const cum=cumulativeAmountFromClose(allGroups,g,close);const topY=sy(g.total);mapBarHoverMeta.push({x:px-barW/2-3,y:topY,w:barW+6,h:Math.max(8,barBaseY-topY),price:g.price,total:g.total,cumulative:cum,pct:close>0?((g.price-close)/close*100):0,side:g.side});}
 const cumLong=buildCumulativeSeries(groups,'long',minP,maxP),cumShort=buildCumulativeSeries(groups,'short',minP,maxP);const maxCum=Math.max(0,...(cumLong.length?cumLong.map(it=>it.total):[0]),...(cumShort.length?cumShort.map(it=>it.total):[0]));
 if(maxCum>0){const rightAxisMax=Math.max(1,maxCum*1.1),rightGridStep=niceAxisStep(rightAxisMax,6),rightAxis=resolveMapAxis(currentMap.right_axis,rightAxisMax,rightGridStep),scy=v=>mapAxisY(rightAxis,v,padT,by);x.fillStyle='#475569';x.fillText('累计',W-padR+8,padT-4);drawMapYAxis(x,rightAxis,'right',padT,by,padL,padR,W,false);drawCumulativeLine(x,cumLong,sx,scy,by,'long');drawCumulativeLine(x,cumShort,sx,scy,by,'short');}
 x.fillStyle='#64748b';for(let i=0;i<=6;i++){const p=minP+span*(i/6),px=sx(p),label=fmtPrice(p),lw=x.measureText(label).width;x.fillText(label,Math.max(padL,Math.min(px-lw/2,W-padR-lw)),H-10);}
