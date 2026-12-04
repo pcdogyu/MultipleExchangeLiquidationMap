@@ -4819,7 +4819,7 @@ for(const row of rows){
     const label=document.createElement('span');
     label.className='map-calculation-value-label '+(side==='long'?'down':'up');label.textContent=value;label.style.top=rowY+'px';labels.appendChild(label);
     if(source)source.classList.add('is-aligned');
-    const width=label.getBoundingClientRect().width,gap=8,rightLimit=areaW-width-8,keepLongLabelLeft=side==='long'&&[80,100,150].includes(band);
+    const width=label.getBoundingClientRect().width,gap=8,rightLimit=areaW-width-8,keepLongLabelLeft=side==='long';
     let left;
     if(side==='long'){
       left=endX-gap-width;
