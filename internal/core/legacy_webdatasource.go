@@ -4753,6 +4753,7 @@ let mapViewMin=null;
 let mapViewMax=null;
 let mapDrag=false;
 let mapLastX=0;
+let mapPointerId=null;
 let mapHoverMeta=null;
 let mapBarHoverMeta=[];
 let mapWindowKey='';
@@ -4818,18 +4819,20 @@ for(const row of rows){
     const label=document.createElement('span');
     label.className='map-calculation-value-label '+(side==='long'?'down':'up');label.textContent=value;label.style.top=rowY+'px';labels.appendChild(label);
     if(source)source.classList.add('is-aligned');
-    const width=label.getBoundingClientRect().width,gap=8,rightLimit=areaW-width-8;
+    const width=label.getBoundingClientRect().width,gap=8,rightLimit=areaW-width-8,keepLongLabelLeft=side==='long'&&[80,100,150].includes(band);
     let left;
     if(side==='long'){
       left=endX-gap-width;
-      if(left<leftBoundary)left=endX+gap;
+      if(keepLongLabelLeft){if(left<0)left=endX+gap;}
+      else if(left<leftBoundary)left=endX+gap;
       if(left+width>currentX-gap)left=currentX-gap-width;
     }else{
       left=endX+gap;
       if(left>rightLimit)left=endX-gap-width;
       if(left<currentX+gap)left=currentX+gap;
     }
-    left=Math.max(leftBoundary,Math.min(left,Math.max(leftBoundary,rightLimit)));
+    const leftLimit=keepLongLabelLeft?0:leftBoundary;
+    left=Math.max(leftLimit,Math.min(left,Math.max(leftLimit,rightLimit)));
     label.style.left=left+'px';
   };
   drawSide(close-band,'long',row.querySelector('.calc-down'));
@@ -5007,12 +5010,17 @@ function bindMapInteraction(){
 const c=document.getElementById('cv');
 if(!c||c.dataset.bound==='1')return;
 c.dataset.bound='1';
-c.addEventListener('mousedown',e=>{if(e.button!==0||!mapHoverMeta)return;mapDrag=true;mapLastX=e.clientX;hideMapTip();});
+c.style.cursor='grab';
+c.style.touchAction='none';
+c.addEventListener('pointerdown',e=>{if(e.button!==0||e.isPrimary===false||!mapHoverMeta)return;mapDrag=true;mapPointerId=e.pointerId;mapLastX=e.clientX;hideMapTip();c.style.cursor='grabbing';try{c.setPointerCapture(e.pointerId);}catch(_){}e.preventDefault();});
 c.addEventListener('mousemove',e=>{if(mapDrag){hideMapTip();return;}const rect=c.getBoundingClientRect();const mx=e.clientX-rect.left,my=e.clientY-rect.top;let hit=null;for(const it of mapBarHoverMeta){if(mx>=it.x&&mx<=it.x+it.w&&my>=it.y&&my<=it.y+it.h){hit=it;break;}}if(hit)showMapTip(hit,e);else hideMapTip();});
 c.addEventListener('mouseleave',()=>{hideMapTip();});
-window.addEventListener('mouseup',()=>{mapDrag=false;});
-window.addEventListener('mousemove',e=>{
-if(!mapDrag||!mapHoverMeta||mapViewMin==null||mapViewMax==null)return;
+const finishMapDrag=e=>{if(mapPointerId==null||e.pointerId!==mapPointerId)return;mapDrag=false;mapPointerId=null;c.style.cursor='grab';};
+c.addEventListener('lostpointercapture',finishMapDrag);
+window.addEventListener('pointerup',finishMapDrag);
+window.addEventListener('pointercancel',finishMapDrag);
+window.addEventListener('pointermove',e=>{
+if(!mapDrag||e.pointerId!==mapPointerId||!mapHoverMeta||mapViewMin==null||mapViewMax==null)return;
 const s=mapHoverMeta;
 const pw=s.pw||1;
 if(!(pw>0))return;
